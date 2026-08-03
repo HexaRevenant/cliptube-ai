@@ -300,6 +300,21 @@ impl YoutubeNativeApp {
         }
     }
 
+    /// Clears the 9 result fields plus segments. Only a NEW analysis (or an
+    /// explicit user action) wipes results — background errors must preserve them.
+    fn clear_analysis_results(&mut self) {
+        self.source_url.clear();
+        self.video_meta.clear();
+        self.summary.clear();
+        self.key_points_text.clear();
+        self.share_text.clear();
+        self.latest_share_link.clear();
+        self.share_link_token_input.clear();
+        self.share_link_resolved_text.clear();
+        self.transcript_text.clear();
+        self.segments.clear();
+    }
+
     pub(super) fn start_analysis(&mut self) {
         if self.busy {
             info!("start_analysis ignored: busy=true");
@@ -335,6 +350,8 @@ impl YoutubeNativeApp {
             return;
         }
 
+        // New analysis clears previous results (spec: fields clear only on new analysis)
+        self.clear_analysis_results();
         self.busy = true;
         self.status_text = self.ui_language.text("status_fetching").into();
         info!(
@@ -712,15 +729,6 @@ impl YoutubeNativeApp {
                     self.auto_processing = false;
                     self.reprocess_summaries_processing = false;
                     self.whisper_processing = false;
-                    self.source_url.clear();
-                    self.video_meta.clear();
-                    self.summary.clear();
-                    self.key_points_text.clear();
-                    self.share_text.clear();
-                    self.latest_share_link.clear();
-                    self.share_link_token_input.clear();
-                    self.share_link_resolved_text.clear();
-                    self.transcript_text.clear();
                     self.invalidate_dashboard_counts();
                 }
                 BackgroundMessage::Status(text) => {
@@ -1315,6 +1323,87 @@ impl YoutubeNativeApp {
             self.auto_total
         );
         self.process_next_auto_queue();
+    }
+
+    /// Retry a single error-marked entry from the history error list: clears the
+    /// mark, then re-enqueues into the summary-reprocess queue when a stored
+    /// transcript exists (fix 9 reuse), or into the transcript-only queue when
+    /// the transcript is empty (fresh fetch). Counts move 1:1 between buckets.
+    pub(super) fn retry_transcript_entry(&mut self, video_id: &str) {
+        if self.busy
+            || self.auto_processing
+            || self.reprocess_segments_processing
+            || self.reprocess_summaries_processing
+        {
+            info!("retry_transcript_entry ignored: busy processing active");
+            return;
+        }
+
+        let has_stored_transcript = {
+            let Some(conn) = self.db_conn.as_ref() else {
+                self.status_text = "DB no disponible".to_string();
+                return;
+            };
+            let entry = db::load_video_by_id(conn, video_id).ok().flatten();
+            if let Err(e) = db::clear_transcript_error(conn, video_id) {
+                error!("Failed to clear transcript error for {video_id}: {e}");
+                self.status_text = format!("No se pudo limpiar el error: {e}");
+                return;
+            }
+            entry
+                .map(|e| !e.transcript_text.trim().is_empty())
+                .unwrap_or(false)
+        };
+
+        if has_stored_transcript {
+            if !self
+                .reprocess_summaries_queue
+                .iter()
+                .any(|v| v == video_id)
+            {
+                self.reprocess_summaries_queue.push(video_id.to_string());
+            }
+            if !self.reprocess_summaries_processing {
+                self.reprocess_summaries_processing = true;
+                self.reprocess_summaries_stop_requested = false;
+                self.reprocess_summaries_current = 0;
+                self.reprocess_summaries_total = self.reprocess_summaries_queue.len();
+                self.reprocess_summaries_status =
+                    format!("Reintentando resumen para {video_id} (transcript guardado)...");
+                self.process_next_reprocess_summary();
+            }
+        } else {
+            let source_url = {
+                let Some(conn) = self.db_conn.as_ref() else {
+                    return;
+                };
+                db::load_video_by_id(conn, video_id)
+                    .ok()
+                    .flatten()
+                    .map(|e| e.source_url)
+                    .unwrap_or_else(|| format!("https://www.youtube.com/watch?v={video_id}"))
+            };
+            if !self
+                .reprocess_segments_queue
+                .iter()
+                .any(|url| url == &source_url)
+            {
+                self.reprocess_segments_queue.push(source_url);
+            }
+            if !self.reprocess_segments_processing {
+                self.reprocess_segments_processing = true;
+                self.reprocess_segments_stop_requested = false;
+                self.transcript_only_mode = true;
+                self.reprocess_segments_current = 0;
+                self.reprocess_segments_total = self.reprocess_segments_queue.len();
+                self.reprocess_segments_status =
+                    format!("Reintentando transcript para {video_id}...");
+                self.process_next_reprocess_segment();
+            }
+        }
+
+        self.refresh_history_page();
+        self.invalidate_dashboard_counts();
     }
 
     pub(super) fn start_reprocess_summaries(&mut self) {

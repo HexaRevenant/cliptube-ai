@@ -459,6 +459,8 @@ pub fn save_video(conn: &Connection, entry: &VideoEntry) -> Result<(), rusqlite:
             video_meta=excluded.video_meta,
             watched_at=COALESCE(excluded.watched_at, videos.watched_at),
             watched_at_sortable=COALESCE(excluded.watched_at_sortable, videos.watched_at_sortable),
+            transcript_error_category=NULL,
+            transcript_error_message=NULL,
             created_at=excluded.created_at",
         params![
             entry.video_id,
@@ -627,6 +629,19 @@ pub fn update_transcript_failure(
             chrono::Local::now().to_rfc3339(),
             video_id
         ],
+    )?;
+    Ok(())
+}
+
+/// Clears the transcript error mark so an error-marked video is re-admitted
+/// to the missing-transcripts bucket (count moves 1:1, never double-counted).
+pub fn clear_transcript_error(conn: &Connection, video_id: &str) -> Result<(), rusqlite::Error> {
+    conn.execute(
+        "UPDATE videos
+         SET transcript_error_category = NULL,
+             transcript_error_message = NULL
+         WHERE video_id = ?1",
+        [video_id],
     )?;
     Ok(())
 }
@@ -873,7 +888,11 @@ pub fn revoke_share_link(conn: &Connection, token: &str) -> Result<bool, rusqlit
 
 #[cfg(test)]
 mod tests {
-    use super::{ShareLinkEntry, load_share_link_by_token, revoke_share_link, save_share_link};
+    use super::{
+        ShareLinkEntry, clear_transcript_error, count_missing_transcripts, count_transcript_errors,
+        count_videos, load_share_link_by_token, revoke_share_link, save_share_link, save_video,
+        VideoEntry,
+    };
     use rusqlite::Connection;
 
     fn setup_share_links_schema(conn: &Connection) {
@@ -890,6 +909,127 @@ mod tests {
             [],
         )
         .expect("schema");
+    }
+
+    fn setup_videos_schema(conn: &Connection) {
+        conn.execute(
+            "CREATE TABLE videos (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                video_id TEXT NOT NULL UNIQUE,
+                source_url TEXT NOT NULL,
+                title TEXT,
+                channel TEXT,
+                summary TEXT,
+                key_points TEXT,
+                chat_text TEXT,
+                share_text TEXT NOT NULL,
+                transcript_text TEXT,
+                transcript_char_count INTEGER,
+                ai_status TEXT,
+                language_label TEXT,
+                is_generated INTEGER,
+                subtitle_kind TEXT,
+                output_style TEXT,
+                output_style_index INTEGER,
+                ui_language TEXT,
+                model_name TEXT,
+                ollama_endpoint TEXT,
+                video_meta TEXT,
+                watched_at TEXT,
+                watched_at_sortable INTEGER DEFAULT 0,
+                transcript_error_category TEXT,
+                transcript_error_message TEXT,
+                transcript_last_attempt_at TEXT,
+                created_at TEXT NOT NULL
+            )",
+            [],
+        )
+        .expect("videos schema");
+    }
+
+    fn test_entry(video_id: &str) -> VideoEntry {
+        VideoEntry {
+            id: 0,
+            video_id: video_id.to_string(),
+            source_url: format!("https://youtube.com/watch?v={video_id}"),
+            title: Some("Título".to_string()),
+            channel: None,
+            summary: String::new(),
+            key_points: String::new(),
+            chat_text: String::new(),
+            share_text: String::new(),
+            transcript_text: String::new(),
+            transcript_char_count: 0,
+            ai_status: String::new(),
+            language_label: String::new(),
+            is_generated: false,
+            subtitle_kind: String::new(),
+            output_style: String::new(),
+            output_style_index: 0,
+            ui_language: String::new(),
+            model_name: String::new(),
+            ollama_endpoint: String::new(),
+            video_meta: String::new(),
+            watched_at: None,
+            watched_at_sortable: 0,
+            created_at: "2026-01-01T00:00:00Z".to_string(),
+        }
+    }
+
+    fn insert_error_marked(conn: &Connection, video_id: &str) {
+        conn.execute(
+            "INSERT INTO videos (video_id, source_url, share_text, transcript_text, transcript_error_category, transcript_error_message, created_at)
+             VALUES (?1, ?2, '', '', 'no_subtitles', 'sin subtítulos', '2026-01-01T00:00:00Z')",
+            [video_id, &format!("https://youtube.com/watch?v={video_id}")],
+        )
+        .expect("insert error-marked video");
+    }
+
+    #[test]
+    fn error_marked_video_moves_between_counts_without_double_count() {
+        let conn = Connection::open_in_memory().expect("memory db");
+        setup_videos_schema(&conn);
+        insert_error_marked(&conn, "vid1");
+
+        assert_eq!(count_missing_transcripts(&conn).unwrap(), 0);
+        assert_eq!(count_transcript_errors(&conn).unwrap(), 1);
+
+        clear_transcript_error(&conn, "vid1").expect("clear mark");
+
+        assert_eq!(count_transcript_errors(&conn).unwrap(), 0);
+        assert_eq!(count_missing_transcripts(&conn).unwrap(), 1);
+        assert_eq!(count_videos(&conn).unwrap(), 1);
+    }
+
+    #[test]
+    fn save_video_upsert_clears_error_marks() {
+        let conn = Connection::open_in_memory().expect("memory db");
+        setup_videos_schema(&conn);
+        insert_error_marked(&conn, "vid1");
+
+        let mut entry = test_entry("vid1");
+        entry.transcript_text = "transcript completo".to_string();
+        entry.transcript_char_count = 19;
+        save_video(&conn, &entry).expect("upsert");
+
+        let category: Option<String> = conn
+            .query_row(
+                "SELECT transcript_error_category FROM videos WHERE video_id = 'vid1'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("query category");
+        let message: Option<String> = conn
+            .query_row(
+                "SELECT transcript_error_message FROM videos WHERE video_id = 'vid1'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("query message");
+        assert!(category.is_none(), "upsert must clear error category");
+        assert!(message.is_none(), "upsert must clear error message");
+        assert_eq!(count_missing_transcripts(&conn).unwrap(), 0);
+        assert_eq!(count_transcript_errors(&conn).unwrap(), 0);
     }
 
     #[test]

@@ -658,8 +658,20 @@ impl YoutubeNativeApp {
                                     self.transcript_error_entries.len()
                                 ),
                             );
+                            let mut retry_action: Option<String> = None;
                             for entry in &self.transcript_error_entries {
-                                ui.label(format!("• {} | {}", entry.video_id, entry.source_url));
+                                ui.horizontal(|ui| {
+                                    ui.label(format!(
+                                        "• {} | {}",
+                                        entry.video_id, entry.source_url
+                                    ));
+                                    if ui.add(icon_button("🔁", "Reintentar")).clicked() {
+                                        retry_action = Some(entry.video_id.clone());
+                                    }
+                                });
+                            }
+                            if let Some(video_id) = retry_action {
+                                self.retry_transcript_entry(&video_id);
                             }
                         }
 

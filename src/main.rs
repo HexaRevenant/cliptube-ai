@@ -16,6 +16,11 @@ use tracing::{error, info};
 use tracing_subscriber::{EnvFilter, fmt};
 
 fn main() -> Result<(), eframe::Error> {
+    if std::env::args().any(|arg| arg == "--version" || arg == "-V") {
+        println!("cliptube-ai {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+
     init_tracing();
     info!("[BOOT] Starting ClipTube AI");
     info!("[BOOT] Database path: {}", crate::db::db_path().display());

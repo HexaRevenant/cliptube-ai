@@ -52,6 +52,11 @@ impl YoutubeNativeApp {
                                     .color(BrandColors::PINK),
                             );
                         });
+                    ui.label(
+                        egui::RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
+                            .size(13.0)
+                            .color(BrandColors::MUTED),
+                    );
                 });
                 ui.horizontal(|ui| {
                     accent_dot(ui, BrandColors::CYAN, 4.5);

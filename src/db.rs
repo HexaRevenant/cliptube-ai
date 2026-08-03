@@ -894,9 +894,9 @@ pub fn revoke_share_link(conn: &Connection, token: &str) -> Result<bool, rusqlit
 #[cfg(test)]
 mod tests {
     use super::{
-        ShareLinkEntry, apply_busy_timeout, clear_transcript_error, count_missing_transcripts,
-        count_transcript_errors, count_videos, load_share_link_by_token, load_video_by_id,
-        revoke_share_link, save_share_link, save_video, VideoEntry,
+        ShareLinkEntry, VideoEntry, apply_busy_timeout, clear_transcript_error,
+        count_missing_transcripts, count_transcript_errors, count_videos, load_share_link_by_token,
+        load_video_by_id, revoke_share_link, save_share_link, save_video,
     };
     use rusqlite::Connection;
 

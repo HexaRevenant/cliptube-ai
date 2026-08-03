@@ -155,9 +155,7 @@ impl YoutubeNativeApp {
                 let guard = background_db.lock().ok()?;
                 let conn = guard.as_ref()?;
                 Some(super::DashboardCounts {
-                    pending: db::count_pending_summaries(conn)
-                        .ok()
-                        .map(|v| v as usize)?,
+                    pending: db::count_pending_summaries(conn).ok().map(|v| v as usize)?,
                     retryable: db::count_retryable_summaries(conn)
                         .ok()
                         .map(|v| v as usize)?,
@@ -1362,11 +1360,7 @@ impl YoutubeNativeApp {
         };
 
         if has_stored_transcript {
-            if !self
-                .reprocess_summaries_queue
-                .iter()
-                .any(|v| v == video_id)
-            {
+            if !self.reprocess_summaries_queue.iter().any(|v| v == video_id) {
                 self.reprocess_summaries_queue.push(video_id.to_string());
             }
             if !self.reprocess_summaries_processing {
@@ -1602,7 +1596,10 @@ impl YoutubeNativeApp {
             // no extra 429 risk); otherwise fall back to a fresh analysis.
             // Sync queries only; the lock is never held across an await.
             let stored = {
-                let guard = state.background_db.lock().expect("background db lock poisoned");
+                let guard = state
+                    .background_db
+                    .lock()
+                    .expect("background db lock poisoned");
                 guard.as_ref().and_then(|conn| {
                     let entry = db::load_video_by_id(conn, &video_id).ok().flatten()?;
                     if entry.transcript_text.trim().is_empty() {
@@ -2037,8 +2034,7 @@ mod tests {
 
     #[test]
     fn ollama_https_preserved_in_override() {
-        let (host, port, override_url) =
-            ollama_settings_from_endpoint("https://host:11434/ollama");
+        let (host, port, override_url) = ollama_settings_from_endpoint("https://host:11434/ollama");
         assert_eq!(host, "host");
         assert_eq!(port, "11434");
         assert_eq!(override_url, "https://host:11434/ollama");

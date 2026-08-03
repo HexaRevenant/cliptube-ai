@@ -217,10 +217,15 @@ fn maybe_migrate_from_cwd(new_path: &std::path::Path) {
     }
 }
 
+fn apply_busy_timeout(conn: &Connection) -> Result<(), rusqlite::Error> {
+    conn.busy_timeout(std::time::Duration::from_secs(5))
+}
+
 pub fn open_db() -> Result<Connection, rusqlite::Error> {
     let path = db_path();
     maybe_migrate_from_cwd(&path);
     let conn = Connection::open(&path)?;
+    apply_busy_timeout(&conn)?;
     conn.execute(
         "CREATE TABLE IF NOT EXISTS videos (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -889,9 +894,9 @@ pub fn revoke_share_link(conn: &Connection, token: &str) -> Result<bool, rusqlit
 #[cfg(test)]
 mod tests {
     use super::{
-        ShareLinkEntry, clear_transcript_error, count_missing_transcripts, count_transcript_errors,
-        count_videos, load_share_link_by_token, revoke_share_link, save_share_link, save_video,
-        VideoEntry,
+        ShareLinkEntry, apply_busy_timeout, clear_transcript_error, count_missing_transcripts,
+        count_transcript_errors, count_videos, load_share_link_by_token, revoke_share_link,
+        save_share_link, save_video, VideoEntry,
     };
     use rusqlite::Connection;
 
@@ -983,6 +988,16 @@ mod tests {
             [video_id, &format!("https://youtube.com/watch?v={video_id}")],
         )
         .expect("insert error-marked video");
+    }
+
+    #[test]
+    fn apply_busy_timeout_sets_5000ms() {
+        let conn = Connection::open_in_memory().expect("memory db");
+        apply_busy_timeout(&conn).expect("busy timeout");
+        let timeout_ms: i64 = conn
+            .query_row("PRAGMA busy_timeout", [], |row| row.get(0))
+            .expect("pragma busy_timeout");
+        assert_eq!(timeout_ms, 5000);
     }
 
     #[test]

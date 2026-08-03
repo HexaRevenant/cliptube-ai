@@ -147,30 +147,34 @@ impl YoutubeNativeApp {
         }
         self.dashboard_refresh_in_flight = true;
         let tx = self.tx.clone();
+        let background_db = self.state.background_db.clone();
         self.runtime.spawn(async move {
-            let counts = match db::open_db() {
-                Ok(conn) => super::DashboardCounts {
-                    pending: db::count_pending_summaries(&conn)
-                        .map(|v| v as usize)
-                        .unwrap_or(0),
-                    retryable: db::count_retryable_summaries(&conn)
-                        .map(|v| v as usize)
-                        .unwrap_or(0),
-                    missing_segments: db::count_videos_without_segments(&conn)
-                        .map(|v| v as usize)
-                        .unwrap_or(0),
-                    retryable_with_transcript: db::count_retryable_summaries_with_transcript(&conn)
-                        .map(|v| v as usize)
-                        .unwrap_or(0),
-                    missing_transcripts: db::count_missing_transcripts(&conn)
-                        .map(|v| v as usize)
-                        .unwrap_or(0),
-                    transcript_errors: db::count_transcript_errors(&conn)
-                        .map(|v| v as usize)
-                        .unwrap_or(0),
-                },
-                Err(_) => super::DashboardCounts::default(),
-            };
+            // Sync queries only, never await while holding the lock. Any lock or
+            // query failure sends None so the handler keeps previous counts.
+            let counts = (|| -> Option<super::DashboardCounts> {
+                let guard = background_db.lock().ok()?;
+                let conn = guard.as_ref()?;
+                Some(super::DashboardCounts {
+                    pending: db::count_pending_summaries(conn)
+                        .ok()
+                        .map(|v| v as usize)?,
+                    retryable: db::count_retryable_summaries(conn)
+                        .ok()
+                        .map(|v| v as usize)?,
+                    missing_segments: db::count_videos_without_segments(conn)
+                        .ok()
+                        .map(|v| v as usize)?,
+                    retryable_with_transcript: db::count_retryable_summaries_with_transcript(conn)
+                        .ok()
+                        .map(|v| v as usize)?,
+                    missing_transcripts: db::count_missing_transcripts(conn)
+                        .ok()
+                        .map(|v| v as usize)?,
+                    transcript_errors: db::count_transcript_errors(conn)
+                        .ok()
+                        .map(|v| v as usize)?,
+                })
+            })();
             let _ = tx.send(BackgroundMessage::DashboardCountsUpdated { counts });
         });
     }
@@ -755,7 +759,9 @@ impl YoutubeNativeApp {
                     self.invalidate_dashboard_counts();
                 }
                 BackgroundMessage::DashboardCountsUpdated { counts } => {
-                    self.dashboard_counts = counts;
+                    if let Some(counts) = counts {
+                        self.dashboard_counts = counts;
+                    }
                     self.dashboard_last_refresh = Some(Instant::now());
                     self.dashboard_refresh_in_flight = false;
                 }

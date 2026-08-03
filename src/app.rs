@@ -8,7 +8,7 @@ mod use_cases;
 mod view_model;
 
 use std::{
-    sync::{Arc, RwLock},
+    sync::{Arc, Mutex, RwLock},
     time::{Duration, Instant},
 };
 
@@ -40,6 +40,9 @@ struct AppState {
     transcript_service: Arc<TranscriptService>,
     summary_service: Arc<SummaryService>,
     proxy_manager: Arc<RwLock<ProxyManager>>,
+    /// Long-lived connection reused by the dashboard refresh cycle
+    /// (never opened per tick). None when the DB is unavailable.
+    background_db: Arc<Mutex<Option<rusqlite::Connection>>>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -157,7 +160,7 @@ enum BackgroundMessage {
         content: String,
     },
     DashboardCountsUpdated {
-        counts: DashboardCounts,
+        counts: Option<DashboardCounts>,
     },
     Error(String),
     Status(String),
@@ -331,11 +334,14 @@ impl YoutubeNativeApp {
             proxy_manager.clone(),
         )));
 
+        let background_db = Arc::new(Mutex::new(open_db().ok()));
+
         Self {
             state: AppState {
                 transcript_service,
                 summary_service,
                 proxy_manager,
+                background_db,
             },
             runtime: tokio::runtime::Builder::new_multi_thread()
                 .enable_all()

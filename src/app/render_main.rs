@@ -1,7 +1,6 @@
 use eframe::egui;
 
 use super::*;
-use crate::db;
 use crate::ui::{
     components::{
         accent_dot, field_label, full_width_card, full_width_title_block, icon_button, metric_chip,
@@ -465,13 +464,9 @@ impl YoutubeNativeApp {
 
                         ui.add_space(LayoutSpace::XS);
                         ui.horizontal(|ui| {
-                            let whisper_pending = if let Some(conn) = self.db_conn.as_ref() {
-                                db::count_missing_transcripts(conn)
-                                    .map(|v| v as usize)
-                                    .unwrap_or(0)
-                            } else {
-                                0
-                            };
+                            // Cached value refreshed by the dashboard cycle (staleness <= 1.5s);
+                            // never COUNT per frame on the render path.
+                            let whisper_pending = self.dashboard_counts.missing_transcripts;
                             let whisper_button_text = if whisper_pending > 0 {
                                 format!("🧠 Whisper pendientes ({whisper_pending})")
                             } else {

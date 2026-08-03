@@ -895,8 +895,8 @@ pub fn revoke_share_link(conn: &Connection, token: &str) -> Result<bool, rusqlit
 mod tests {
     use super::{
         ShareLinkEntry, apply_busy_timeout, clear_transcript_error, count_missing_transcripts,
-        count_transcript_errors, count_videos, load_share_link_by_token, revoke_share_link,
-        save_share_link, save_video, VideoEntry,
+        count_transcript_errors, count_videos, load_share_link_by_token, load_video_by_id,
+        revoke_share_link, save_share_link, save_video, VideoEntry,
     };
     use rusqlite::Connection;
 
@@ -998,6 +998,24 @@ mod tests {
             .query_row("PRAGMA busy_timeout", [], |row| row.get(0))
             .expect("pragma busy_timeout");
         assert_eq!(timeout_ms, 5000);
+    }
+
+    #[test]
+    fn load_video_by_id_roundtrip_includes_transcript_text() {
+        let conn = Connection::open_in_memory().expect("memory db");
+        setup_videos_schema(&conn);
+        let mut entry = test_entry("vid1");
+        entry.transcript_text = "transcript guardado".to_string();
+        entry.summary = "resumen".to_string();
+        save_video(&conn, &entry).expect("save");
+
+        let loaded = load_video_by_id(&conn, "vid1")
+            .expect("load")
+            .expect("exists");
+        assert_eq!(loaded.video_id, "vid1");
+        assert_eq!(loaded.source_url, entry.source_url);
+        assert_eq!(loaded.transcript_text, "transcript guardado");
+        assert_eq!(loaded.summary, "resumen");
     }
 
     #[test]

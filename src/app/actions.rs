@@ -1598,33 +1598,78 @@ impl YoutubeNativeApp {
             // Wait 1 second between videos to avoid rate limiting
             tokio::time::sleep(Duration::from_secs(1)).await;
 
-            match super::use_cases::run_analysis(
-                &state,
-                &summary_service,
-                &url,
-                &languages,
-                output_style,
-                output_style_index,
-                ui_language,
-            )
-            .await
-            {
-                Ok(result) => {
-                    let _ = tx.send(BackgroundMessage::AutoQueueItemComplete {
-                        video_id: result.video_id.clone(),
-                        result,
-                    });
+            // Fix 9: reuse the stored transcript when present (no YouTube re-fetch,
+            // no extra 429 risk); otherwise fall back to a fresh analysis.
+            // Sync queries only; the lock is never held across an await.
+            let stored = {
+                let guard = state.background_db.lock().expect("background db lock poisoned");
+                guard.as_ref().and_then(|conn| {
+                    let entry = db::load_video_by_id(conn, &video_id).ok().flatten()?;
+                    if entry.transcript_text.trim().is_empty() {
+                        None
+                    } else {
+                        let segments = db::load_segments(conn, &video_id).ok();
+                        Some((entry, segments.unwrap_or_default()))
+                    }
+                })
+            };
+
+            let message = match stored {
+                Some((entry, segments)) => {
+                    match super::use_cases::rerun_summary_from_stored(
+                        &entry,
+                        segments,
+                        &summary_service,
+                        output_style,
+                        output_style_index,
+                        ui_language,
+                    )
+                    .await
+                    {
+                        Ok(result) => BackgroundMessage::AutoQueueItemComplete {
+                            video_id: result.video_id.clone(),
+                            result,
+                        },
+                        Err(error) => {
+                            let error_str = error.to_string();
+                            let is_fatal = is_fatal_error(&error);
+                            BackgroundMessage::AutoQueueError {
+                                video_id,
+                                error: error_str,
+                                is_fatal,
+                            }
+                        }
+                    }
                 }
-                Err(error) => {
-                    let error_str = error.to_string();
-                    let is_fatal = is_fatal_error(&error);
-                    let _ = tx.send(BackgroundMessage::AutoQueueError {
-                        video_id,
-                        error: error_str,
-                        is_fatal,
-                    });
+                None => {
+                    match super::use_cases::run_analysis(
+                        &state,
+                        &summary_service,
+                        &url,
+                        &languages,
+                        output_style,
+                        output_style_index,
+                        ui_language,
+                    )
+                    .await
+                    {
+                        Ok(result) => BackgroundMessage::AutoQueueItemComplete {
+                            video_id: result.video_id.clone(),
+                            result,
+                        },
+                        Err(error) => {
+                            let error_str = error.to_string();
+                            let is_fatal = is_fatal_error(&error);
+                            BackgroundMessage::AutoQueueError {
+                                video_id,
+                                error: error_str,
+                                is_fatal,
+                            }
+                        }
+                    }
                 }
-            }
+            };
+            let _ = tx.send(message);
         });
     }
 

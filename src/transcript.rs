@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::process::Command;
 use std::sync::{Arc, RwLock};
 use std::time::Instant;
 
@@ -284,8 +283,12 @@ impl TranscriptService {
         requested_languages: &[String],
     ) -> Result<TranscriptBundle, TranscriptError> {
         let total_start = Instant::now();
-        let mut cmd = Command::new("yt-dlp");
+        let mut cmd = tokio::process::Command::new("yt-dlp");
         cmd.args(["--dump-single-json", "--no-warnings", "--skip-download"]);
+        // Kill the child deterministically if the timeout fires: wait_with_output
+        // consumes the handle, so kill_on_drop(true) guarantees termination on
+        // future drop (tokio then reaps the pid, no zombie).
+        cmd.kill_on_drop(true);
 
         if let Ok(browser) = std::env::var("YTDLP_COOKIES_FROM_BROWSER") {
             let browser = browser.trim();
@@ -302,7 +305,32 @@ impl TranscriptService {
         }
 
         let ytdlp_start = Instant::now();
-        let output = cmd.arg(source_url).output()?;
+        let timeout_secs = std::env::var("CLIPTUBE_YTDLP_TIMEOUT_SECS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(120);
+
+        // Kill the child deterministically if the timeout fires: wait_with_output
+        // consumes the handle, so kill_on_drop(true) guarantees termination on
+        // future drop (tokio then reaps the pid, no zombie).
+        let mut child = cmd.arg(source_url).spawn()?;
+        let output = match tokio::time::timeout(
+            Duration::from_secs(timeout_secs),
+            child.wait_with_output(),
+        )
+        .await
+        {
+            Ok(result) => result?,
+            Err(_elapsed) => {
+                warn!(
+                    "yt-dlp fallback TIMEOUT after {}s; killing child",
+                    timeout_secs
+                );
+                return Err(TranscriptError::YtDlp(format!(
+                    "yt-dlp excedió el límite de {timeout_secs}s"
+                )));
+            }
+        };
         let ytdlp_elapsed = ytdlp_start.elapsed();
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();

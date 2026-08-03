@@ -1911,7 +1911,12 @@ pub(super) fn ollama_settings_from_endpoint(endpoint: &str) -> (String, String, 
     if let Ok(url) = url::Url::parse(&normalized) {
         let host = url.host_str().unwrap_or("127.0.0.1").to_string();
         let port = url.port_or_known_default().unwrap_or(11434).to_string();
-        (host, port, String::new())
+        let path = url.path();
+        if path.is_empty() || path == "/" {
+            (host, port, String::new())
+        } else {
+            (host, port, normalized)
+        }
     } else {
         (
             "127.0.0.1".to_string(),
@@ -1935,5 +1940,44 @@ pub(super) fn save_persisted_settings(
 ) {
     if let Ok(value) = serde_json::to_string(settings) {
         storage.set_string(APP_SETTINGS_KEY, value);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ollama_settings_from_endpoint;
+
+    #[test]
+    fn ollama_no_path_derives_host_port() {
+        let (host, port, override_url) = ollama_settings_from_endpoint("http://host:11434");
+        assert_eq!(host, "host");
+        assert_eq!(port, "11434");
+        assert_eq!(override_url, "");
+    }
+
+    #[test]
+    fn ollama_path_prefix_yields_full_override() {
+        let (host, port, override_url) = ollama_settings_from_endpoint("http://host:11434/ollama");
+        assert_eq!(host, "host");
+        assert_eq!(port, "11434");
+        assert_eq!(override_url, "http://host:11434/ollama");
+    }
+
+    #[test]
+    fn ollama_https_preserved_in_override() {
+        let (host, port, override_url) =
+            ollama_settings_from_endpoint("https://host:11434/ollama");
+        assert_eq!(host, "host");
+        assert_eq!(port, "11434");
+        assert_eq!(override_url, "https://host:11434/ollama");
+    }
+
+    #[test]
+    fn ollama_chat_suffix_trimmed() {
+        let (host, port, override_url) =
+            ollama_settings_from_endpoint("http://host:11434/api/chat");
+        assert_eq!(host, "host");
+        assert_eq!(port, "11434");
+        assert_eq!(override_url, "");
     }
 }

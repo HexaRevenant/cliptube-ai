@@ -323,20 +323,16 @@ impl YoutubeNativeApp {
         }
 
         // Check if already analyzed in database (unless forcing re-analysis)
-        if !self.force_reanalyze {
-            if let Ok(video_id) = crate::transcript_helpers::extract_video_id(&url) {
-                if let Some(conn) = self.db_conn.as_mut() {
-                    if let Ok(Some(entry)) = db::load_video_by_id(conn, &video_id) {
-                        if !entry.summary.is_empty() {
-                            info!("start_analysis cache hit: video_id={video_id}");
-                            self.load_video_from_db(&entry);
-                            self.status_text =
-                                self.ui_language.text("status_loaded_from_history").into();
-                            return;
-                        }
-                    }
-                }
-            }
+        if !self.force_reanalyze
+            && let Ok(video_id) = crate::transcript_helpers::extract_video_id(&url)
+            && let Some(conn) = self.db_conn.as_mut()
+            && let Ok(Some(entry)) = db::load_video_by_id(conn, &video_id)
+            && !entry.summary.is_empty()
+        {
+            info!("start_analysis cache hit: video_id={video_id}");
+            self.load_video_from_db(&entry);
+            self.status_text = self.ui_language.text("status_loaded_from_history").into();
+            return;
         }
 
         self.busy = true;
@@ -402,16 +398,16 @@ impl YoutubeNativeApp {
     pub(super) fn handle_background_messages(&mut self) {
         while let Ok(message) = self.rx.try_recv() {
             // Status and progress messages keep busy=true
-            let releases_busy = match &message {
+            let releases_busy = !matches!(
+                &message,
                 BackgroundMessage::Status(_)
-                | BackgroundMessage::DashboardCountsUpdated { .. }
-                | BackgroundMessage::ImportProgress { .. }
-                | BackgroundMessage::AutoQueueProgress { .. }
-                | BackgroundMessage::ReprocessSegmentsProgress { .. }
-                | BackgroundMessage::ReprocessSummariesProgress { .. }
-                | BackgroundMessage::WhisperListProgress { .. } => false,
-                _ => true,
-            };
+                    | BackgroundMessage::DashboardCountsUpdated { .. }
+                    | BackgroundMessage::ImportProgress { .. }
+                    | BackgroundMessage::AutoQueueProgress { .. }
+                    | BackgroundMessage::ReprocessSegmentsProgress { .. }
+                    | BackgroundMessage::ReprocessSummariesProgress { .. }
+                    | BackgroundMessage::WhisperListProgress { .. }
+            );
             if releases_busy {
                 self.busy = false;
             }
@@ -1751,8 +1747,8 @@ impl YoutubeNativeApp {
                     files.push((name, false));
                 }
             }
-            dirs.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
-            files.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+            dirs.sort_by_key(|a| a.0.to_lowercase());
+            files.sort_by_key(|a| a.0.to_lowercase());
             self.file_browser_entries.push(("📁 ..".to_string(), true));
             self.file_browser_entries.extend(dirs);
             self.file_browser_entries.extend(files);

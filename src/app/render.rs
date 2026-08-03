@@ -74,7 +74,7 @@ impl App for YoutubeNativeApp {
         egui::Panel::top("top_bar")
             .exact_size(76.0)
             .frame(top_bar_frame())
-            .show_inside(&mut root_ui, |ui| self.render_top_bar(ui));
+            .show(&mut root_ui, |ui| self.render_top_bar(ui));
 
         egui::Panel::right("chat_panel")
             .resizable(false)
@@ -91,7 +91,7 @@ impl App for YoutubeNativeApp {
                         bottom: 24,
                     }),
             )
-            .show_inside(&mut root_ui, |ui| self.render_chat_panel(ui));
+            .show(&mut root_ui, |ui| self.render_chat_panel(ui));
 
         egui::CentralPanel::default()
             .frame(
@@ -104,7 +104,7 @@ impl App for YoutubeNativeApp {
                         bottom: 24,
                     }),
             )
-            .show_inside(&mut root_ui, |ui| self.render_main_panel(ui));
+            .show(&mut root_ui, |ui| self.render_main_panel(ui));
 
         if self.show_file_browser {
             egui::Window::new("Seleccionar archivo")

@@ -313,20 +313,18 @@ impl YoutubeNativeApp {
 
         // Si hay URL persistida, usarla. Sino, cargar desde env.
         let proxy_manager = Arc::new(RwLock::new(ProxyManager::from_env()));
-        if !persisted_proxy_url.is_empty() {
-            if let Ok(pm) = proxy_manager.write() {
-                pm.set_proxy_url(&persisted_proxy_url);
-            }
+        if !persisted_proxy_url.is_empty()
+            && let Ok(pm) = proxy_manager.write()
+        {
+            pm.set_proxy_url(&persisted_proxy_url);
         }
 
         let proxy_enabled = persisted
             .as_ref()
             .map(|settings| settings.proxy_enabled)
             .unwrap_or(false);
-        if proxy_enabled {
-            if let Ok(pm) = proxy_manager.write() {
-                pm.set_enabled(true);
-            }
+        if proxy_enabled && let Ok(pm) = proxy_manager.write() {
+            pm.set_enabled(true);
         }
 
         let transcript_service = Arc::new(TranscriptService::new_with_proxy(Some(

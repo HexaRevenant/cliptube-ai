@@ -97,20 +97,20 @@ impl ProxyManager {
         let mut proxies = Vec::new();
         if let Ok(url) = std::env::var("HTTPS_PROXY") {
             let url = url.trim().to_string();
-            if !url.is_empty() {
-                if let Some(scheme) = ProxyScheme::from_url(&url) {
-                    proxies.push(ProxyConfig { url, scheme });
-                }
+            if !url.is_empty()
+                && let Some(scheme) = ProxyScheme::from_url(&url)
+            {
+                proxies.push(ProxyConfig { url, scheme });
             }
         }
-        if proxies.is_empty() {
-            if let Ok(url) = std::env::var("HTTP_PROXY") {
-                let url = url.trim().to_string();
-                if !url.is_empty() {
-                    if let Some(scheme) = ProxyScheme::from_url(&url) {
-                        proxies.push(ProxyConfig { url, scheme });
-                    }
-                }
+        if proxies.is_empty()
+            && let Ok(url) = std::env::var("HTTP_PROXY")
+        {
+            let url = url.trim().to_string();
+            if !url.is_empty()
+                && let Some(scheme) = ProxyScheme::from_url(&url)
+            {
+                proxies.push(ProxyConfig { url, scheme });
             }
         }
         proxies
@@ -307,7 +307,7 @@ mod tests {
         // Toggle de vuelta: sin proxies, version vuelve a incrementar
         pm.set_enabled(false);
         assert!(!pm.is_enabled());
-        assert!(pm.version() > v0 + 0);
+        assert!(pm.version() > v0);
     }
 
     #[test]

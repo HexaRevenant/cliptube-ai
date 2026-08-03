@@ -5,23 +5,23 @@ edition = "2024"
 license = "MIT"
 
 [build-dependencies]
-winresource = "0.1.20"
+winresource = "0.1.31"
 
 [dependencies]
 arboard = "3.6.1"
 chrono = "0.4"
-dirs = "5"
-eframe = { version = "0.34.1", default-features = true }
-html-escape = "0.2.13"
-rusqlite = { version = "0.34", features = ["bundled"] }
-regex = "1.12.3"
-reqwest = { version = "0.13.2", default-features = false, features = ["json", "cookies", "rustls", "gzip", "brotli", "deflate", "system-proxy"] }
-resvg = "0.46.0"
+dirs = "6"
+eframe = { version = "0.35.0", default-features = true }
+html-escape = "0.2.15"
+rusqlite = { version = "0.40", features = ["bundled"] }
+regex = "1.13.1"
+reqwest = { version = "0.13.4", default-features = false, features = ["json", "cookies", "rustls", "gzip", "brotli", "deflate", "system-proxy"] }
+resvg = "0.48.1"
 roxmltree = "0.21.1"
-serde = { version = "1.0.228", features = ["derive"] }
-serde_json = "1.0.149"
-thiserror = "2.0.18"
-tokio = { version = "1.51.1", features = ["full"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
+thiserror = "2.0.19"
+tokio = { version = "1.53.1", features = ["full"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
 url = "2.5.8"

@@ -242,8 +242,7 @@ impl YoutubeNativeApp {
 
                         if ui
                             .add_enabled(!self.busy && !self.share_text.is_empty(), {
-                                let copy_button =
-                                    if let Some(progress) = self.copy_feedback_progress() {
+                                if let Some(progress) = self.copy_feedback_progress() {
                                         let pulse = 1.0 - progress;
                                         let fill = egui::lerp(
                                             egui::Rgba::from(BrandColors::CYAN)
@@ -267,8 +266,7 @@ impl YoutubeNativeApp {
                                         )
                                     } else {
                                         secondary_button(self.ui_language.text("copy_final"))
-                                    };
-                                copy_button
+                                    }
                             })
                             .clicked()
                         {

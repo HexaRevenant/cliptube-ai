@@ -103,18 +103,16 @@ impl TranscriptService {
                 .cookie_provider(std::sync::Arc::new(Jar::default()))
                 .user_agent(USER_AGENT);
 
-            if current_version > 0 {
-                if let Some(pm) = &self.proxy_manager {
-                    if let Ok(state) = pm.read() {
-                        if let Some(rproxy) = state.build_reqwest_proxy() {
-                            builder = builder.proxy(rproxy);
-                            info!(
-                                "TranscriptService: proxy configurado (version={})",
-                                current_version
-                            );
-                        }
-                    }
-                }
+            if current_version > 0
+                && let Some(pm) = &self.proxy_manager
+                && let Ok(state) = pm.read()
+                && let Some(rproxy) = state.build_reqwest_proxy()
+            {
+                builder = builder.proxy(rproxy);
+                info!(
+                    "TranscriptService: proxy configurado (version={})",
+                    current_version
+                );
             }
 
             if current_version == 0 {
@@ -185,20 +183,18 @@ impl TranscriptService {
                     let retryable = error.is_retryable();
 
                     // Si es AntiBotBlocked y tenemos proxy, rotar proxy y reintentar
-                    if is_anti_bot {
-                        if let Some(pm) = &self.proxy_manager {
-                            if let Ok(state) = pm.write() {
-                                state.mark_current_dead();
-                            }
-                            self.rebuild_client_if_needed();
-                            // Reintentar inmediatamente con el nuevo proxy
-                            info!(
-                                "transcript fetch proxy rotate: video_id={} attempt={}",
-                                video_id,
-                                attempt + 1
-                            );
-                            continue;
+                    if is_anti_bot && let Some(pm) = &self.proxy_manager {
+                        if let Ok(state) = pm.write() {
+                            state.mark_current_dead();
                         }
+                        self.rebuild_client_if_needed();
+                        // Reintentar inmediatamente con el nuevo proxy
+                        info!(
+                            "transcript fetch proxy rotate: video_id={} attempt={}",
+                            video_id,
+                            attempt + 1
+                        );
+                        continue;
                     }
 
                     warn!(
@@ -918,7 +914,7 @@ mod tests {
                 println!("3️⃣ TOTAL: {}ms", total.as_millis());
                 println!(
                     "✅ RESUMEN: {}",
-                    &summary.summary.chars().take(200).collect::<String>()
+                    summary.summary.chars().take(200).collect::<String>()
                 );
             }
             Err(e) => {

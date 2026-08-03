@@ -126,44 +126,43 @@ pub fn parse_spanish_date(date_str: &str) -> i64 {
     let re = regex::Regex::new(
         r"(\d{1,2})\s+([a-z]{3,4})\s+(\d{4}),\s+(\d{1,2}):(\d{2}):(\d{2})\s+([ap])\.m\.\s+GMT([+-]\d{2}):(\d{2})",
     );
-    if let Ok(re) = re {
-        if let Some(cap) = re.captures(&s) {
-            let day: u32 = cap[1].parse().unwrap_or(1);
-            let month_str = &cap[2];
-            let year: i32 = cap[3].parse().unwrap_or(1970);
-            let hour12: u32 = cap[4].parse().unwrap_or(0);
-            let minute: u32 = cap[5].parse().unwrap_or(0);
-            let second: u32 = cap[6].parse().unwrap_or(0);
-            let ampm = &cap[7];
-            let tz_hour: i32 = cap[8].parse().unwrap_or(0);
-            let tz_min: i32 = cap[9].parse().unwrap_or(0);
+    if let Ok(re) = re
+        && let Some(cap) = re.captures(&s)
+    {
+        let day: u32 = cap[1].parse().unwrap_or(1);
+        let month_str = &cap[2];
+        let year: i32 = cap[3].parse().unwrap_or(1970);
+        let hour12: u32 = cap[4].parse().unwrap_or(0);
+        let minute: u32 = cap[5].parse().unwrap_or(0);
+        let second: u32 = cap[6].parse().unwrap_or(0);
+        let ampm = &cap[7];
+        let tz_hour: i32 = cap[8].parse().unwrap_or(0);
+        let tz_min: i32 = cap[9].parse().unwrap_or(0);
 
-            let month = month_map.get(month_str).copied().unwrap_or(1);
+        let month = month_map.get(month_str).copied().unwrap_or(1);
 
-            let hour24 = if ampm == "p" && hour12 != 12 {
-                hour12 + 12
-            } else if ampm == "a" && hour12 == 12 {
-                0
+        let hour24 = if ampm == "p" && hour12 != 12 {
+            hour12 + 12
+        } else if ampm == "a" && hour12 == 12 {
+            0
+        } else {
+            hour12
+        };
+
+        if let Some(dt) = chrono::NaiveDate::from_ymd_opt(year, month, day)
+            .and_then(|d| d.and_hms_opt(hour24, minute, second))
+        {
+            let tz_seconds = tz_hour.abs() * 3600 + tz_min.abs() * 60;
+            let tz_offset = if tz_hour < 0 {
+                chrono::FixedOffset::west_opt(tz_seconds)
             } else {
-                hour12
-            };
-
-            if let Some(dt) = chrono::NaiveDate::from_ymd_opt(year, month, day)
-                .and_then(|d| d.and_hms_opt(hour24, minute, second))
-            {
-                let tz_seconds = (tz_hour.abs() as i32) * 3600 + (tz_min.abs() as i32) * 60;
-                let tz_offset = if tz_hour < 0 {
-                    chrono::FixedOffset::west_opt(tz_seconds)
-                } else {
-                    chrono::FixedOffset::east_opt(tz_seconds)
-                }
-                .unwrap_or_else(|| chrono::FixedOffset::east_opt(0).unwrap());
-
-                let dt_with_tz = chrono::DateTime::<chrono::FixedOffset>::from_naive_utc_and_offset(
-                    dt, tz_offset,
-                );
-                return dt_with_tz.timestamp();
+                chrono::FixedOffset::east_opt(tz_seconds)
             }
+            .unwrap_or_else(|| chrono::FixedOffset::east_opt(0).unwrap());
+
+            let dt_with_tz =
+                chrono::DateTime::<chrono::FixedOffset>::from_naive_utc_and_offset(dt, tz_offset);
+            return dt_with_tz.timestamp();
         }
     }
 
@@ -553,7 +552,7 @@ pub fn load_video_by_id(
          FROM videos WHERE video_id = ?1"
     )?;
     let mut rows = stmt.query_map([video_id], entry_from_row)?;
-    Ok(rows.next().transpose()?)
+    rows.next().transpose()
 }
 
 pub fn delete_video(conn: &Connection, video_id: &str) -> Result<(), rusqlite::Error> {
@@ -861,7 +860,7 @@ pub fn load_share_link_by_token(
             created_at: row.get(5)?,
         })
     })?;
-    Ok(rows.next().transpose()?)
+    rows.next().transpose()
 }
 
 pub fn revoke_share_link(conn: &Connection, token: &str) -> Result<bool, rusqlite::Error> {

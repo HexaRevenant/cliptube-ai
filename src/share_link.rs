@@ -34,7 +34,7 @@ impl ShareLinkService {
             ));
         }
 
-        let token = generate_token();
+        let token = generate_token()?;
         let created_at = Utc::now();
         let expires_at = created_at + Duration::hours(self.default_ttl_hours);
         let entry = ShareLinkEntry {
@@ -78,17 +78,10 @@ impl ShareLinkService {
     }
 }
 
-fn generate_token() -> String {
-    let seed = format!(
-        "{}-{}",
-        Utc::now().timestamp_nanos_opt().unwrap_or_default(),
-        std::process::id()
-    );
-    let digest = std::collections::hash_map::DefaultHasher::new();
-    use std::hash::{Hash, Hasher};
-    let mut hasher = digest;
-    seed.hash(&mut hasher);
-    format!("{:016x}", hasher.finish())
+fn generate_token() -> Result<String, ShareLinkError> {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).map_err(|e| ShareLinkError::Crypto(e.to_string()))?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 #[derive(Debug, Error)]
@@ -101,6 +94,63 @@ pub enum ShareLinkError {
     Expired(String),
     #[error("Link revocado: {0}")]
     Revoked(String),
+    #[error("Error generando token criptográfico: {0}")]
+    Crypto(String),
     #[error(transparent)]
     Db(#[from] rusqlite::Error),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rusqlite::Connection;
+
+    fn setup_share_links_schema(conn: &Connection) {
+        conn.execute(
+            "CREATE TABLE share_links (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                token TEXT NOT NULL UNIQUE,
+                video_id TEXT NOT NULL,
+                share_text TEXT NOT NULL,
+                expires_at TEXT,
+                revoked INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            )",
+            [],
+        )
+        .expect("schema");
+    }
+
+    #[test]
+    fn generated_tokens_are_32_hex_and_pairwise_distinct() {
+        let hex_re = regex::Regex::new(r"^[0-9a-f]{32}$").expect("regex");
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..200 {
+            let token = generate_token().expect("token generation");
+            assert!(
+                hex_re.is_match(&token),
+                "token must match ^[0-9a-f]{{32}}$: {token}"
+            );
+            assert!(seen.insert(token), "duplicate token generated");
+        }
+    }
+
+    #[test]
+    fn legacy_16_hex_token_still_resolves() {
+        let conn = Connection::open_in_memory().expect("memory db");
+        setup_share_links_schema(&conn);
+        let legacy = ShareLinkEntry {
+            token: "a1b2c3d4e5f60718".to_string(),
+            video_id: "dQw4w9WgXcQ".to_string(),
+            share_text: "texto legado".to_string(),
+            expires_at: None,
+            revoked: false,
+            created_at: "2026-01-01T00:00:00Z".to_string(),
+        };
+        db::save_share_link(&conn, &legacy).expect("save");
+        let service = ShareLinkService::from_env();
+        let resolved = service.resolve_link(&conn, &legacy.token).expect("resolve");
+        assert_eq!(resolved.token, legacy.token);
+        assert_eq!(resolved.share_text, "texto legado");
+    }
 }

@@ -12,6 +12,7 @@ arboard = "3.6.1"
 chrono = "0.4"
 dirs = "6"
 eframe = { version = "0.35.0", default-features = true }
+getrandom = "0.3"
 html-escape = "0.2.15"
 rusqlite = { version = "0.40", features = ["bundled"] }
 regex = "1.13.1"

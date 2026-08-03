@@ -406,12 +406,14 @@ impl YoutubeNativeApp {
             history_total,
             show_history_panel: false,
             history_import_status: String::new(),
-            history_file_path: "/home/hexa/Descargas/Takeout/YouTube y YouTube Music/historial de videos/historial de reproducciones.html".to_string(),
+            history_file_path: String::new(),
             importing_history: false,
             import_progress_current: 0,
             import_progress_total: 0,
             show_file_browser: false,
-            file_browser_current_dir: std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(".")),
+            file_browser_current_dir: dirs::download_dir().unwrap_or_else(|| {
+                std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))
+            }),
             file_browser_entries: Vec::new(),
             proxy_enabled,
             proxy_url: persisted_proxy_url,

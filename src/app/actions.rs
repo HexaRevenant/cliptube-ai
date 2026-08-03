@@ -992,8 +992,8 @@ impl YoutubeNativeApp {
 
     pub(super) fn import_youtube_history(&mut self) {
         let path = self.history_file_path.trim().to_string();
-        if path.is_empty() {
-            self.history_import_status = "Ruta vacía".to_string();
+        if let Err(message) = validate_history_import_path(&path) {
+            self.history_import_status = message;
             return;
         }
         self.importing_history = true;
@@ -1949,6 +1949,16 @@ fn parse_languages(input: &str) -> Vec<String> {
     langs
 }
 
+/// Rejects an empty history import path with a clear message (platform-neutral
+/// default means the field starts empty; importing must be blocked until set).
+pub(super) fn validate_history_import_path(path: &str) -> Result<(), String> {
+    if path.trim().is_empty() {
+        Err("Ruta vacía".to_string())
+    } else {
+        Ok(())
+    }
+}
+
 pub(super) fn ollama_settings_from_endpoint(endpoint: &str) -> (String, String, String) {
     let trimmed = endpoint.trim();
     let without_suffix = trimmed.trim_end_matches("/api/chat").trim_end_matches('/');
@@ -1996,7 +2006,18 @@ pub(super) fn save_persisted_settings(
 
 #[cfg(test)]
 mod tests {
-    use super::ollama_settings_from_endpoint;
+    use super::{ollama_settings_from_endpoint, validate_history_import_path};
+
+    #[test]
+    fn validate_history_import_path_rejects_empty() {
+        assert!(validate_history_import_path("").is_err());
+        assert!(validate_history_import_path("   ").is_err());
+    }
+
+    #[test]
+    fn validate_history_import_path_accepts_non_empty() {
+        assert!(validate_history_import_path("/home/user/history.html").is_ok());
+    }
 
     #[test]
     fn ollama_no_path_derives_host_port() {

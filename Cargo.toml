@@ -16,7 +16,7 @@ getrandom = "0.3"
 html-escape = "0.2.15"
 rusqlite = { version = "0.40", features = ["bundled"] }
 regex = "1.13.1"
-reqwest = { version = "0.13.4", default-features = false, features = ["json", "cookies", "rustls", "gzip", "brotli", "deflate", "system-proxy"] }
+reqwest = { version = "0.13.4", default-features = false, features = ["json", "cookies", "rustls", "gzip", "brotli", "deflate", "system-proxy", "socks"] }
 resvg = "0.48.1"
 roxmltree = "0.21.1"
 serde = { version = "1.0.229", features = ["derive"] }

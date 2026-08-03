@@ -250,12 +250,11 @@ impl ProxyManager {
                 Some(p)
             }
             ProxyScheme::Socks5 => {
-                // SOCKS5 requiere feature "socks" en reqwest (agregar a Cargo.toml)
-                warn!(
-                    "Proxy SOCKS5 ({}) requiere feature 'socks' en reqwest. Agregá 'socks' a features en Cargo.toml",
-                    config.url
-                );
-                None
+                let mut p = Proxy::http(&config.url).ok()?;
+                if !no_proxy.is_empty() {
+                    p = p.no_proxy(reqwest::NoProxy::from_string(&no_proxy));
+                }
+                Some(p)
             }
         }
     }
@@ -315,5 +314,32 @@ mod tests {
         let pm = ProxyManager::from_env();
         pm.mark_current_dead(); // No debería panic
         assert!(pm.active_proxy().is_none());
+    }
+
+    #[test]
+    fn test_socks5_builds_reqwest_proxy() {
+        let pm = ProxyManager::from_env();
+        pm.set_proxy_url("socks5://127.0.0.1:9050");
+        pm.set_enabled(true);
+        let proxy = pm.build_reqwest_proxy();
+        assert!(proxy.is_some(), "socks5 must build a reqwest proxy");
+    }
+
+    #[test]
+    fn test_socks5h_builds_reqwest_proxy() {
+        let pm = ProxyManager::from_env();
+        pm.set_proxy_url("socks5h://127.0.0.1:1080");
+        pm.set_enabled(true);
+        let proxy = pm.build_reqwest_proxy();
+        assert!(proxy.is_some(), "socks5h must build a reqwest proxy");
+    }
+
+    #[test]
+    fn test_http_arm_regression() {
+        let pm = ProxyManager::from_env();
+        pm.set_proxy_url("http://proxy:8080");
+        pm.set_enabled(true);
+        let proxy = pm.build_reqwest_proxy();
+        assert!(proxy.is_some(), "http must still build a reqwest proxy");
     }
 }

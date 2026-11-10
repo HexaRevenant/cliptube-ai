@@ -1,13 +1,13 @@
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use regex::Regex;
 use reqwest::{Client, cookie::Jar};
 use serde::Deserialize;
 use serde_json::Value;
 use thiserror::Error;
-use tokio::time::{Duration, sleep};
+use tokio::time::sleep;
 use tracing::{info, warn};
 
 use crate::proxy::ProxyManager;

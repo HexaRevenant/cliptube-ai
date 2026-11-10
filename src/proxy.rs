@@ -250,7 +250,7 @@ impl ProxyManager {
                 Some(p)
             }
             ProxyScheme::Socks5 => {
-                let mut p = Proxy::http(&config.url).ok()?;
+                let mut p = Proxy::all(&config.url).ok()?;
                 if !no_proxy.is_empty() {
                     p = p.no_proxy(reqwest::NoProxy::from_string(&no_proxy));
                 }

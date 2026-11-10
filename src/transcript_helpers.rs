@@ -45,16 +45,10 @@ pub(crate) fn extract_video_id(input: &str) -> Result<String, TranscriptError> {
 }
 
 pub(crate) fn extract_api_key(html: &str) -> Option<String> {
-    for pattern in [r#""INNERTUBE_API_KEY":\s*"([A-Za-z0-9_-]+)""#] {
-        if let Ok(regex) = Regex::new(pattern)
-            && let Some(captures) = regex.captures(html)
-            && let Some(value) = captures.get(1)
-        {
-            return Some(value.as_str().to_string());
-        }
-    }
-
-    None
+    let pattern = r#""INNERTUBE_API_KEY":\s*"([A-Za-z0-9_-]+)""#;
+    let regex = Regex::new(pattern).ok()?;
+    let value = regex.captures(html)?.get(1)?;
+    Some(value.as_str().to_string())
 }
 
 pub(crate) fn parse_transcript_xml(xml: &str) -> Result<Vec<TranscriptSegment>, TranscriptError> {

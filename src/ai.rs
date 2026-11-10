@@ -351,6 +351,18 @@ impl SummaryService {
         parse_models_body(self.provider(), &body)
     }
 
+    /// OpenCode Go rejects unauthenticated requests, so stop before spending a
+    /// round trip and tell the user what is actually missing.
+    fn missing_credentials_error(&self) -> Option<SummaryError> {
+        if self.provider == AiProvider::OpenCode && !self.has_api_token() {
+            return Some(SummaryError::InvalidResponse(
+                "OpenCode Go requiere una API key: pegala en el campo API key del proveedor o exportá OPENCODE_API_KEY"
+                    .to_string(),
+            ));
+        }
+        None
+    }
+
     fn apply_provider_headers(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
         request_headers(
             self.provider(),
@@ -375,6 +387,15 @@ impl SummaryService {
             response_language,
             transcript.full_text.chars().count()
         );
+        if let Some(error) = self.missing_credentials_error() {
+            return Ok(self.local_fallback(
+                transcript,
+                output_style,
+                Some(error.user_message()),
+                response_language,
+            ));
+        }
+
         let cleaned = clean_transcript(&transcript.full_text);
         let limited = limit_chars(&cleaned, self.max_chars);
         let (chunks, truncated) =
@@ -414,7 +435,7 @@ impl SummaryService {
                 Ok(self.local_fallback(
                     transcript,
                     output_style,
-                    Some(error.to_string()),
+                    Some(error.user_message()),
                     response_language,
                 ))
             }
@@ -569,25 +590,44 @@ impl SummaryService {
     ) -> Result<reqwest::Response, SummaryError> {
         let mut last_error: Option<SummaryError> = None;
         for attempt in 0..3 {
-            match self
+            let response = self
                 .apply_provider_headers(self.client.post(&self.endpoint))
                 .json(payload)
                 .send()
-                .await
-                .and_then(|response| response.error_for_status())
-            {
-                Ok(response) => return Ok(response),
-                Err(error) => {
-                    let summary_error = SummaryError::from(error);
-                    let retryable = summary_error.is_retryable();
-                    last_error = Some(summary_error);
-                    if retryable && attempt < 2 {
-                        sleep(Duration::from_millis(400 * (attempt + 1) as u64)).await;
-                        continue;
+                .await;
+            let failure = match response {
+                Ok(response) => match response.error_for_status_ref() {
+                    Ok(_) => return Ok(response),
+                    Err(error) => {
+                        // The gateway explains the reason in the body (for example
+                        // "OpenCode Go requires an API key"); keep it in the log.
+                        let snippet = response
+                            .text()
+                            .await
+                            .unwrap_or_default()
+                            .chars()
+                            .take(300)
+                            .collect::<String>();
+                        warn!(
+                            "ai request rejected: provider={} status={} url={} body={}",
+                            self.provider.as_str(),
+                            error.status().map(|status| status.as_u16()).unwrap_or(0),
+                            self.endpoint(),
+                            snippet.trim()
+                        );
+                        SummaryError::from(error)
                     }
-                    break;
-                }
+                },
+                Err(error) => SummaryError::from(error),
+            };
+
+            let retryable = failure.is_retryable();
+            last_error = Some(failure);
+            if retryable && attempt < 2 {
+                sleep(Duration::from_millis(400 * (attempt + 1) as u64)).await;
+                continue;
             }
+            break;
         }
         Err(last_error.unwrap_or_else(|| {
             SummaryError::InvalidResponse(format!(
@@ -942,6 +982,20 @@ pub enum SummaryError {
 }
 
 impl SummaryError {
+    /// Text shown to the user. Authentication failures get a concrete hint
+    /// instead of a bare HTTP status, because that is the most common setup miss.
+    pub fn user_message(&self) -> String {
+        if let SummaryError::Http(err) = self
+            && let Some(status) = err.status()
+            && matches!(status.as_u16(), 401 | 403)
+        {
+            return format!(
+                "API key inválida o ausente ({status}): revisá el campo API key del proveedor o exportá OPENCODE_API_KEY"
+            );
+        }
+        self.to_string()
+    }
+
     pub fn is_retryable(&self) -> bool {
         match self {
             SummaryError::Http(err) => {
@@ -1274,6 +1328,36 @@ mod tests {
         });
         assert_eq!(preferred.chunk_size(), 222);
         assert_eq!(preferred.max_chunks(), 4);
+    }
+
+    #[test]
+    fn opencode_without_a_key_fails_before_the_request() {
+        let without_key = SummaryService::from_lookup(|_| None)
+            .with_provider(AiProvider::OpenCode)
+            .with_model("go-model");
+        let error = without_key
+            .missing_credentials_error()
+            .expect("opencode without a key must be rejected locally");
+        assert!(error.user_message().contains("requiere una API key"));
+
+        let with_key = without_key.with_api_token("oc_sk_probe");
+        assert!(with_key.missing_credentials_error().is_none());
+
+        let ollama = SummaryService::from_lookup(|_| None);
+        assert!(ollama.missing_credentials_error().is_none());
+    }
+
+    #[test]
+    fn authentication_errors_get_a_concrete_hint() {
+        let unauthorized = http_err_with_status(401);
+        let message = unauthorized.user_message();
+        assert!(message.contains("API key inválida o ausente"), "{message}");
+        assert!(!message.contains("HTTP status client error"));
+
+        assert_eq!(
+            SummaryError::EmptyResponse.user_message(),
+            SummaryError::EmptyResponse.to_string()
+        );
     }
 
     #[test]

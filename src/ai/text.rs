@@ -18,7 +18,7 @@ pub(crate) fn normalized_lang(code: &str) -> &'static str {
 }
 
 pub(crate) fn clean_transcript(input: &str) -> String {
-    let mut cleaned_lines = Vec::new();
+    let mut cleaned_lines: Vec<String> = Vec::new();
     let mut seen = HashSet::new();
 
     for raw_line in input.lines() {
@@ -33,6 +33,11 @@ pub(crate) fn clean_transcript(input: &str) -> String {
             .to_string();
         line = dedupe_repeated_halves(&line);
         line = collapse_whitespace(&line);
+
+        if let Some(previous) = cleaned_lines.last() {
+            line = strip_rolling_overlap(previous, &line);
+            line = collapse_whitespace(&line);
+        }
 
         if line.is_empty() {
             continue;
@@ -50,6 +55,35 @@ pub(crate) fn clean_transcript(input: &str) -> String {
     }
 
     cleaned_lines.join("\n")
+}
+
+/// Drops the prefix of `current` that repeats the tail of `previous`.
+///
+/// YouTube auto-captions roll: each line starts by repeating the last words of
+/// the line before it. Joined without this step, the text repeats whole phrases
+/// ("...que pesa medio" + "algo, porque un modelo que pesa medio...") and both
+/// the model and the extractive fallback end up echoing fragments.
+pub(crate) fn strip_rolling_overlap(previous: &str, current: &str) -> String {
+    let previous_words = previous.split_whitespace().collect::<Vec<_>>();
+    let current_words = current.split_whitespace().collect::<Vec<_>>();
+    if previous_words.is_empty() || current_words.is_empty() {
+        return current.to_string();
+    }
+
+    let max_overlap = previous_words.len().min(current_words.len());
+    for overlap in (1..=max_overlap).rev() {
+        let tail = &previous_words[previous_words.len() - overlap..];
+        let head = &current_words[..overlap];
+        let matches = tail
+            .iter()
+            .zip(head.iter())
+            .all(|(left, right)| normalize_for_dedup(left) == normalize_for_dedup(right));
+        if matches {
+            return current_words[overlap..].join(" ");
+        }
+    }
+
+    current.to_string()
 }
 
 pub(crate) fn dedupe_repeated_halves(line: &str) -> String {
@@ -203,7 +237,38 @@ pub(crate) fn dedup_items(items: Vec<String>) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{clean_transcript, limit_chars, split_into_chunks, split_into_chunks_reporting};
+    use super::{
+        clean_transcript, limit_chars, split_into_chunks, split_into_chunks_reporting,
+        strip_rolling_overlap,
+    };
+
+    #[test]
+    fn clean_transcript_collapses_rolling_caption_overlap() {
+        let raw = "te estaba vendiendo algo, porque un modelo que pesa medio\n\
+                   algo, porque un modelo que pesa medio terabyte no se mete\n\
+                   terabyte no se mete en una grafica de consumo";
+        let cleaned = clean_transcript(raw);
+        assert_eq!(
+            cleaned,
+            "te estaba vendiendo algo, porque un modelo que pesa medio\n\
+             terabyte no se mete\n\
+             en una grafica de consumo"
+        );
+        assert!(!cleaned.contains("medio algo"));
+        assert!(!cleaned.contains("se mete terabyte"));
+    }
+
+    #[test]
+    fn strip_rolling_overlap_keeps_unrelated_lines_whole() {
+        assert_eq!(
+            strip_rolling_overlap("hola mundo", "contenido distinto"),
+            "contenido distinto"
+        );
+        assert_eq!(
+            strip_rolling_overlap("hola mundo", "mundo entero"),
+            "entero"
+        );
+    }
 
     #[test]
     fn clean_transcript_removes_noise_and_duplicates() {

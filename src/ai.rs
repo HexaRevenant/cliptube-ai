@@ -1,6 +1,9 @@
 mod prompts;
 mod text;
 
+use std::fmt;
+use std::sync::OnceLock;
+
 use serde::Deserialize;
 use thiserror::Error;
 use tokio::time::{Duration, sleep};
@@ -14,6 +17,74 @@ use self::{
     },
 };
 use crate::transcript::TranscriptBundle;
+
+/// Default chat completions endpoint for OpenCode Go (official docs).
+pub const OPENCODE_DEFAULT_CHAT_URL: &str =
+    "https://opencode.ai/inference/go/openai/v1/chat/completions";
+/// Default models endpoint for OpenCode Go (official docs).
+pub const OPENCODE_DEFAULT_MODELS_URL: &str = "https://opencode.ai/inference/go/v1/models";
+
+/// AI backend used to build summaries.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AiProvider {
+    #[default]
+    Ollama,
+    OpenCode,
+}
+
+impl AiProvider {
+    /// Every supported provider, in UI order.
+    #[allow(
+        dead_code,
+        reason = "consumed by the provider selector in work unit C2"
+    )]
+    pub const ALL: [Self; 2] = [Self::Ollama, Self::OpenCode];
+
+    /// Stable, persisted identifier (`AI_PROVIDER` values).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ollama => "ollama",
+            Self::OpenCode => "opencode",
+        }
+    }
+
+    /// Parse a provider name, trimmed and case-insensitive.
+    pub fn from_str(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "ollama" => Some(Self::Ollama),
+            "opencode" => Some(Self::OpenCode),
+            _ => None,
+        }
+    }
+
+    /// Human label for the UI.
+    #[allow(
+        dead_code,
+        reason = "consumed by the provider selector in work unit C2"
+    )]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Ollama => "Ollama",
+            Self::OpenCode => "OpenCode Go",
+        }
+    }
+
+    /// Short provider name used inside messages and logs.
+    fn short_name(self) -> &'static str {
+        match self {
+            Self::Ollama => "Ollama",
+            Self::OpenCode => "OpenCode",
+        }
+    }
+
+    /// Provider description used in generated status text.
+    fn status_label(self) -> &'static str {
+        match self {
+            Self::Ollama => "Ollama local",
+            Self::OpenCode => "OpenCode Go",
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 pub enum OutputStyle {
@@ -90,31 +161,64 @@ pub struct SummaryService {
     max_chars: usize,
     chunk_size: usize,
     max_chunks: usize,
+    provider: AiProvider,
+    models_url: String,
+    api_token: Option<String>,
+    session_id: String,
+}
+
+impl fmt::Debug for SummaryService {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SummaryService")
+            .field("provider", &self.provider)
+            .field("model", &self.model)
+            .field("endpoint", &self.endpoint)
+            .field("models_url", &self.models_url)
+            .field("api_token", &self.api_token.as_ref().map(|_| "<redacted>"))
+            .field("session_id", &self.session_id)
+            .field("max_chars", &self.max_chars)
+            .field("chunk_size", &self.chunk_size)
+            .field("max_chunks", &self.max_chunks)
+            .finish_non_exhaustive()
+    }
 }
 
 impl SummaryService {
     pub fn from_env() -> Self {
+        Self::from_lookup(|key| std::env::var(key).ok())
+    }
+
+    /// Environment defaults for an explicit provider, ignoring `AI_PROVIDER`.
+    /// The app layer uses this when the UI switches provider.
+    #[allow(dead_code, reason = "consumed by the provider switch in work unit C2")]
+    pub fn from_env_for(provider: AiProvider) -> Self {
+        Self::build(provider, &|key| std::env::var(key).ok())
+    }
+
+    fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Self {
+        let provider = resolve_provider(lookup("AI_PROVIDER").as_deref());
+        Self::build(provider, &lookup)
+    }
+
+    fn build(provider: AiProvider, lookup: &impl Fn(&str) -> Option<String>) -> Self {
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(600))
             .build()
             .expect("no se pudo crear cliente HTTP");
 
-        let max_chars = std::env::var("MAX_TRANSCRIPT_CHARS_FOR_AI")
-            .ok()
+        let max_chars = lookup("MAX_TRANSCRIPT_CHARS_FOR_AI")
             .and_then(|value| value.parse::<usize>().ok())
             .unwrap_or(400_000);
-        let chunk_size = std::env::var("OLLAMA_CHUNK_SIZE")
-            .ok()
+        let chunk_size = lookup("OLLAMA_CHUNK_SIZE")
             .and_then(|value| value.parse::<usize>().ok())
             .unwrap_or(max_chars);
-        let max_chunks = std::env::var("OLLAMA_MAX_CHUNKS")
-            .ok()
+        let max_chunks = lookup("OLLAMA_MAX_CHUNKS")
             .and_then(|value| value.parse::<usize>().ok())
             .unwrap_or(6);
 
-        let endpoint = std::env::var("OLLAMA_CHAT_URL").unwrap_or_else(|_| {
-            let host = std::env::var("OLLAMA_HOST").unwrap_or_else(|_| "127.0.0.1".into());
-            let port = std::env::var("OLLAMA_PORT").unwrap_or_else(|_| "11434".into());
+        let ollama_endpoint = lookup("OLLAMA_CHAT_URL").unwrap_or_else(|| {
+            let host = lookup("OLLAMA_HOST").unwrap_or_else(|| "127.0.0.1".into());
+            let port = lookup("OLLAMA_PORT").unwrap_or_else(|| "11434".into());
             let scheme = if host.starts_with("http://") || host.starts_with("https://") {
                 ""
             } else {
@@ -123,13 +227,36 @@ impl SummaryService {
             format!("{scheme}{host}:{port}/api/chat")
         });
 
+        let (endpoint, model, models_url) = match provider {
+            AiProvider::Ollama => (
+                ollama_endpoint.clone(),
+                lookup("OLLAMA_MODEL").unwrap_or_default(),
+                ollama_tags_url(&ollama_endpoint),
+            ),
+            AiProvider::OpenCode => (
+                lookup("OPENCODE_CHAT_URL")
+                    .unwrap_or_else(|| OPENCODE_DEFAULT_CHAT_URL.to_string()),
+                lookup("OPENCODE_MODEL").unwrap_or_default(),
+                lookup("OPENCODE_MODELS_URL")
+                    .unwrap_or_else(|| OPENCODE_DEFAULT_MODELS_URL.to_string()),
+            ),
+        };
+
+        let api_token = lookup("OPENCODE_API_KEY")
+            .map(|token| token.trim().to_string())
+            .filter(|token| !token.is_empty());
+
         Self {
             client,
-            model: std::env::var("OLLAMA_MODEL").unwrap_or_default(),
+            model,
             endpoint,
             max_chars,
             chunk_size,
             max_chunks,
+            provider,
+            models_url,
+            api_token,
+            session_id: process_session_id(),
         }
     }
 
@@ -141,37 +268,94 @@ impl SummaryService {
         &self.endpoint
     }
 
+    pub fn provider(&self) -> AiProvider {
+        self.provider
+    }
+
+    pub fn models_url(&self) -> &str {
+        &self.models_url
+    }
+
+    pub fn session_id(&self) -> &str {
+        &self.session_id
+    }
+
     pub fn with_model(&self, model: impl Into<String>) -> Self {
         let mut cloned = self.clone();
         cloned.model = model.into();
         cloned
     }
 
+    /// Replace the chat endpoint. For Ollama the derived `/api/tags` URL stays in sync.
     pub fn with_endpoint(&self, endpoint: impl Into<String>) -> Self {
         let mut cloned = self.clone();
         cloned.endpoint = endpoint.into();
+        if cloned.provider == AiProvider::Ollama {
+            cloned.models_url = ollama_tags_url(&cloned.endpoint);
+        }
         cloned
     }
 
+    /// Switch backend. The caller is responsible for supplying the matching
+    /// endpoint, `models_url` and model through the other builders.
+    #[allow(dead_code, reason = "consumed by the provider switch in work unit C2")]
+    pub fn with_provider(&self, provider: AiProvider) -> Self {
+        let mut cloned = self.clone();
+        cloned.provider = provider;
+        cloned
+    }
+
+    #[allow(dead_code, reason = "consumed by the models refresh in work unit C2")]
+    pub fn with_models_url(&self, models_url: impl Into<String>) -> Self {
+        let mut cloned = self.clone();
+        cloned.models_url = models_url.into();
+        cloned
+    }
+
+    /// Set the API token. Blank input clears it.
+    #[allow(dead_code, reason = "consumed by the API key field in work unit C2")]
+    pub fn with_api_token(&self, api_token: impl Into<String>) -> Self {
+        let mut cloned = self.clone();
+        let token = api_token.into();
+        let token = token.trim();
+        cloned.api_token = (!token.is_empty()).then(|| token.to_string());
+        cloned
+    }
+
+    /// Whether an API token is configured. The token itself is never exposed.
+    #[allow(
+        dead_code,
+        reason = "consumed by the API key field hint in work unit C2"
+    )]
+    pub fn has_api_token(&self) -> bool {
+        self.api_token
+            .as_ref()
+            .is_some_and(|token| !token.is_empty())
+    }
+
     pub async fn list_models(&self) -> Result<Vec<String>, SummaryError> {
-        let tags_url = if self.endpoint.ends_with("/api/chat") {
-            self.endpoint.replace("/api/chat", "/api/tags")
-        } else {
-            format!("{}/api/tags", self.endpoint.trim_end_matches('/'))
-        };
+        let models_url = resolve_models_url(self.provider(), self.endpoint(), self.models_url());
 
-        let response = self.client.get(tags_url).send().await?.error_for_status()?;
+        let response = self
+            .apply_provider_headers(self.client.get(models_url))
+            .send()
+            .await?
+            .error_for_status()?;
+        let body = response.text().await?;
 
-        let tags: OllamaTagsResponse = response.json().await?;
-        let mut names = tags
-            .models
-            .into_iter()
-            .map(|model| model.name)
-            .filter(|name| !name.trim().is_empty())
-            .collect::<Vec<_>>();
-        names.sort();
-        names.dedup();
-        Ok(names)
+        parse_models_body(self.provider(), &body)
+    }
+
+    fn apply_provider_headers(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        request_headers(
+            self.provider(),
+            self.session_id(),
+            self.api_token.as_deref(),
+        )
+        .into_iter()
+        .fold(request, |request, (name, value)| {
+            request.header(name, value)
+        })
     }
 
     pub async fn summarize(
@@ -191,31 +375,26 @@ impl SummaryService {
         let chunks = split_into_chunks(&limited, self.chunk_size, self.max_chunks);
 
         match self
-            .summarize_with_ollama(transcript, &chunks, output_style, response_language)
+            .summarize_with_provider(transcript, &chunks, output_style, response_language)
             .await
         {
             Ok(mut summary) => {
                 info!(
-                    "ai summarize ollama ok: model={} chunks={} summary_chars={}",
+                    "ai summarize {} ok: model={} chunks={} summary_chars={}",
+                    self.provider.as_str(),
                     self.model,
                     chunks.len(),
                     summary.summary.chars().count()
                 );
-                summary.status = if chunks.len() > 1 {
-                    format!(
-                        "Resumen IA generado con Ollama local ({}) usando {} bloques del transcript limpio.",
-                        self.model,
-                        chunks.len()
-                    )
-                } else {
-                    format!("Resumen IA generado con Ollama local ({}).", self.model)
-                };
+                summary.status = summary_status(self.provider(), &self.model, chunks.len());
                 Ok(summary)
             }
             Err(error) => {
                 warn!(
-                    "ai summarize ollama failed -> fallback: model={} error={}",
-                    self.model, error
+                    "ai summarize {} failed -> fallback: model={} error={}",
+                    self.provider.as_str(),
+                    self.model,
+                    error
                 );
                 Ok(self.local_fallback(
                     transcript,
@@ -260,10 +439,10 @@ impl SummaryService {
             )
         };
 
-        self.run_ollama_text_prompt(&prompt).await
+        self.run_text_prompt(&prompt).await
     }
 
-    async fn summarize_with_ollama(
+    async fn summarize_with_provider(
         &self,
         transcript: &TranscriptBundle,
         chunks: &[String],
@@ -283,7 +462,7 @@ impl SummaryService {
                 output_style,
                 response_language,
             );
-            self.run_ollama_json_prompt(&prompt).await?
+            self.run_json_prompt(&prompt).await?
         } else {
             let mut partials = Vec::new();
             for (idx, chunk) in chunks.iter().enumerate() {
@@ -294,7 +473,7 @@ impl SummaryService {
                     output_style,
                     response_language,
                 );
-                let part = self.run_ollama_json_prompt(&prompt).await?;
+                let part = self.run_json_prompt(&prompt).await?;
                 partials.push(part);
             }
 
@@ -304,7 +483,7 @@ impl SummaryService {
                 output_style,
                 response_language,
             );
-            self.run_ollama_json_prompt(&combined_prompt).await?
+            self.run_json_prompt(&combined_prompt).await?
         };
 
         let summary = normalize_text(&final_json.summary);
@@ -327,9 +506,10 @@ impl SummaryService {
         };
 
         if summary.is_empty() {
-            return Err(SummaryError::InvalidResponse(
-                "Ollama devolvió JSON sin summary".into(),
-            ));
+            return Err(SummaryError::InvalidResponse(format!(
+                "{} devolvió JSON sin summary",
+                self.provider.short_name()
+            )));
         }
 
         Ok(AiSummary {
@@ -340,48 +520,26 @@ impl SummaryService {
         })
     }
 
-    async fn run_ollama_json_prompt(
-        &self,
-        prompt: &str,
-    ) -> Result<OllamaSummaryJson, SummaryError> {
-        let payload = serde_json::json!({
-            "model": self.model,
-            "messages": [
-                {
-                    "role": "user",
-                    "content": prompt
-                }
-            ],
-            "stream": false,
-            "format": "json"
-        });
+    async fn run_json_prompt(&self, prompt: &str) -> Result<AiSummaryJson, SummaryError> {
+        let payload = build_chat_payload(self.provider, &self.model, prompt, true);
 
         let res = self.post_with_retry(&payload).await?;
-        let chat_res: OllamaChatResponse = res.json().await?;
-        let content = chat_res.message.content.trim().to_string();
+        let body = res.text().await?;
+        let content = extract_content(self.provider, &body)?;
 
         if content.is_empty() {
             return Err(SummaryError::EmptyResponse);
         }
 
-        parse_model_json(&content)
+        parse_model_json(&content, self.provider)
     }
 
-    async fn run_ollama_text_prompt(&self, prompt: &str) -> Result<String, SummaryError> {
-        let payload = serde_json::json!({
-            "model": self.model,
-            "messages": [
-                {
-                    "role": "user",
-                    "content": prompt
-                }
-            ],
-            "stream": false
-        });
+    async fn run_text_prompt(&self, prompt: &str) -> Result<String, SummaryError> {
+        let payload = build_chat_payload(self.provider, &self.model, prompt, false);
 
         let res = self.post_with_retry(&payload).await?;
-        let chat_res: OllamaChatResponse = res.json().await?;
-        let content = chat_res.message.content.trim().to_string();
+        let body = res.text().await?;
+        let content = extract_content(self.provider, &body)?;
 
         if content.is_empty() {
             return Err(SummaryError::EmptyResponse);
@@ -397,8 +555,7 @@ impl SummaryService {
         let mut last_error: Option<SummaryError> = None;
         for attempt in 0..3 {
             match self
-                .client
-                .post(&self.endpoint)
+                .apply_provider_headers(self.client.post(&self.endpoint))
                 .json(payload)
                 .send()
                 .await
@@ -418,7 +575,10 @@ impl SummaryService {
             }
         }
         Err(last_error.unwrap_or_else(|| {
-            SummaryError::InvalidResponse("No se pudo obtener respuesta de Ollama".to_string())
+            SummaryError::InvalidResponse(format!(
+                "No se pudo obtener respuesta de {}",
+                self.provider.short_name()
+            ))
         }))
     }
 
@@ -474,8 +634,8 @@ impl SummaryService {
     }
 }
 
-fn parse_model_json(raw: &str) -> Result<OllamaSummaryJson, SummaryError> {
-    if let Ok(parsed) = serde_json::from_str::<OllamaSummaryJson>(raw) {
+fn parse_model_json(raw: &str, provider: AiProvider) -> Result<AiSummaryJson, SummaryError> {
+    if let Ok(parsed) = serde_json::from_str::<AiSummaryJson>(raw) {
         return Ok(parsed);
     }
 
@@ -486,20 +646,199 @@ fn parse_model_json(raw: &str) -> Result<OllamaSummaryJson, SummaryError> {
         .trim()
         .to_string();
 
-    if let Ok(parsed) = serde_json::from_str::<OllamaSummaryJson>(&without_fences) {
+    if let Ok(parsed) = serde_json::from_str::<AiSummaryJson>(&without_fences) {
         return Ok(parsed);
     }
 
     if let Some(snippet) = extract_json_object(&without_fences)
-        && let Ok(parsed) = serde_json::from_str::<OllamaSummaryJson>(&snippet)
+        && let Ok(parsed) = serde_json::from_str::<AiSummaryJson>(&snippet)
     {
         return Ok(parsed);
     }
 
     Err(SummaryError::InvalidResponse(format!(
-        "Error parseando JSON de Ollama: {}",
+        "Error parseando JSON de {}: {}",
+        provider.short_name(),
         raw.chars().take(180).collect::<String>()
     )))
+}
+
+/// Build the chat-completions payload for the selected provider.
+fn build_chat_payload(
+    provider: AiProvider,
+    model: &str,
+    prompt: &str,
+    json_mode: bool,
+) -> serde_json::Value {
+    let mut payload = serde_json::json!({
+        "model": model,
+        "messages": [
+            {
+                "role": "user",
+                "content": prompt
+            }
+        ],
+        "stream": false
+    });
+
+    if json_mode {
+        match provider {
+            AiProvider::Ollama => {
+                payload["format"] = serde_json::Value::String("json".to_string());
+            }
+            AiProvider::OpenCode => {
+                payload["response_format"] = serde_json::json!({ "type": "json_object" });
+            }
+        }
+    }
+
+    payload
+}
+
+/// Headers required by each provider. Ollama keeps today's (empty) header set.
+fn request_headers(
+    provider: AiProvider,
+    session_id: &str,
+    api_token: Option<&str>,
+) -> Vec<(String, String)> {
+    if provider != AiProvider::OpenCode {
+        return Vec::new();
+    }
+
+    let mut headers = Vec::with_capacity(3);
+    if let Some(token) = api_token
+        .map(str::trim)
+        .filter(|token| is_header_safe(token))
+    {
+        headers.push(("Authorization".to_string(), format!("Bearer {token}")));
+    }
+    headers.push(("x-opencode-session".to_string(), session_id.to_string()));
+    headers.push(("User-Agent".to_string(), user_agent()));
+    headers
+}
+
+fn is_header_safe(value: &str) -> bool {
+    !value.is_empty() && value.chars().all(|c| c.is_ascii_graphic())
+}
+
+fn user_agent() -> String {
+    format!("cliptube-ai/{}", env!("CARGO_PKG_VERSION"))
+}
+
+const SESSION_ID_PREFIX: &str = "ses_";
+
+/// One stable session id per process, as required by the OpenCode Go docs.
+fn process_session_id() -> String {
+    static SESSION_ID: OnceLock<String> = OnceLock::new();
+    SESSION_ID.get_or_init(new_session_id).clone()
+}
+
+fn new_session_id() -> String {
+    let mut bytes = [0u8; 16];
+    if getrandom::fill(&mut bytes).is_err() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_nanos() as u64)
+            .unwrap_or_default();
+        let pid = u64::from(std::process::id());
+        bytes[..8].copy_from_slice(&nanos.to_le_bytes());
+        bytes[8..].copy_from_slice(&pid.to_le_bytes());
+    }
+
+    let mut id = String::with_capacity(SESSION_ID_PREFIX.len() + 32);
+    id.push_str(SESSION_ID_PREFIX);
+    for byte in bytes {
+        id.push_str(&format!("{byte:02x}"));
+    }
+    id
+}
+
+fn resolve_provider(raw: Option<&str>) -> AiProvider {
+    raw.and_then(AiProvider::from_str).unwrap_or_default()
+}
+
+/// Status line shown after a successful AI summary.
+fn summary_status(provider: AiProvider, model: &str, chunks: usize) -> String {
+    if chunks > 1 {
+        format!(
+            "Resumen IA generado con {} ({}) usando {} bloques del transcript limpio.",
+            provider.status_label(),
+            model,
+            chunks
+        )
+    } else {
+        format!(
+            "Resumen IA generado con {} ({}).",
+            provider.status_label(),
+            model
+        )
+    }
+}
+
+/// Derive the Ollama `/api/tags` URL from its chat endpoint.
+fn ollama_tags_url(endpoint: &str) -> String {
+    if endpoint.ends_with("/api/chat") {
+        endpoint.replace("/api/chat", "/api/tags")
+    } else {
+        format!("{}/api/tags", endpoint.trim_end_matches('/'))
+    }
+}
+
+fn resolve_models_url(provider: AiProvider, endpoint: &str, models_url: &str) -> String {
+    match provider {
+        AiProvider::Ollama => ollama_tags_url(endpoint),
+        AiProvider::OpenCode => models_url.to_string(),
+    }
+}
+
+fn parse_models_body(provider: AiProvider, body: &str) -> Result<Vec<String>, SummaryError> {
+    let mut names = match provider {
+        AiProvider::Ollama => parse_ollama_tags(body)?,
+        AiProvider::OpenCode => parse_openai_models(body)?,
+    };
+    names.sort();
+    names.dedup();
+    Ok(names)
+}
+
+fn parse_ollama_tags(body: &str) -> Result<Vec<String>, SummaryError> {
+    let tags: OllamaTagsResponse = serde_json::from_str(body)?;
+    Ok(tags
+        .models
+        .into_iter()
+        .map(|model| model.name)
+        .filter(|name| !name.trim().is_empty())
+        .collect())
+}
+
+fn parse_openai_models(body: &str) -> Result<Vec<String>, SummaryError> {
+    let models: OpenCodeModelsResponse = serde_json::from_str(body)?;
+    Ok(models
+        .data
+        .into_iter()
+        .map(|model| model.id)
+        .filter(|id| !id.trim().is_empty())
+        .collect())
+}
+
+fn extract_content(provider: AiProvider, body: &str) -> Result<String, SummaryError> {
+    let content = match provider {
+        AiProvider::Ollama => {
+            let response: OllamaChatResponse = serde_json::from_str(body)?;
+            response.message.content
+        }
+        AiProvider::OpenCode => {
+            let response: OpenCodeChatResponse = serde_json::from_str(body)?;
+            response
+                .choices
+                .into_iter()
+                .next()
+                .map(|choice| choice.message.content)
+                .unwrap_or_default()
+        }
+    };
+
+    Ok(content.trim().to_string())
 }
 
 fn extract_json_object(raw: &str) -> Option<String> {
@@ -509,7 +848,7 @@ fn extract_json_object(raw: &str) -> Option<String> {
 }
 
 #[derive(Clone, Debug, Deserialize)]
-struct OllamaSummaryJson {
+struct AiSummaryJson {
     summary: String,
     #[serde(default)]
     key_points: Vec<String>,
@@ -528,6 +867,23 @@ struct OllamaMessage {
 }
 
 #[derive(Debug, Deserialize)]
+struct OpenCodeChatResponse {
+    #[serde(default)]
+    choices: Vec<OpenCodeChoice>,
+}
+
+#[derive(Debug, Deserialize)]
+struct OpenCodeChoice {
+    message: OpenCodeMessage,
+}
+
+#[derive(Debug, Deserialize)]
+struct OpenCodeMessage {
+    #[serde(default)]
+    content: String,
+}
+
+#[derive(Debug, Deserialize)]
 struct OllamaTagsResponse {
     #[serde(default)]
     models: Vec<OllamaModelTag>,
@@ -536,6 +892,18 @@ struct OllamaTagsResponse {
 #[derive(Debug, Deserialize)]
 struct OllamaModelTag {
     name: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct OpenCodeModelsResponse {
+    #[serde(default)]
+    data: Vec<OpenCodeModelEntry>,
+}
+
+#[derive(Debug, Deserialize)]
+struct OpenCodeModelEntry {
+    #[serde(default)]
+    id: String,
 }
 
 #[derive(Debug, Error)]
@@ -656,6 +1024,281 @@ mod tests {
             !err.is_fatal_for_batch(),
             "EmptyResponse should not be fatal for batch"
         );
+    }
+
+    #[test]
+    fn ai_provider_round_trips_and_rejects_unknown_values() {
+        for provider in AiProvider::ALL {
+            assert_eq!(AiProvider::from_str(provider.as_str()), Some(provider));
+        }
+        assert_eq!(
+            AiProvider::from_str("  OpenCode  "),
+            Some(AiProvider::OpenCode)
+        );
+        assert_eq!(AiProvider::from_str("OLLAMA"), Some(AiProvider::Ollama));
+        assert_eq!(AiProvider::from_str("gpt-4"), None);
+        assert_eq!(AiProvider::from_str(""), None);
+        assert_eq!(AiProvider::default(), AiProvider::Ollama);
+        assert_eq!(resolve_provider(None), AiProvider::Ollama);
+        assert_eq!(resolve_provider(Some("opencode")), AiProvider::OpenCode);
+        assert_eq!(resolve_provider(Some("nope")), AiProvider::Ollama);
+    }
+
+    #[test]
+    fn json_payload_uses_provider_wire_format() {
+        let ollama = build_chat_payload(AiProvider::Ollama, "llama3", "hola", true);
+        assert_eq!(
+            ollama,
+            serde_json::json!({
+                "model": "llama3",
+                "messages": [{"role": "user", "content": "hola"}],
+                "stream": false,
+                "format": "json"
+            })
+        );
+        assert!(ollama.get("response_format").is_none());
+
+        let opencode = build_chat_payload(AiProvider::OpenCode, "go-model", "hola", true);
+        assert_eq!(
+            opencode,
+            serde_json::json!({
+                "model": "go-model",
+                "messages": [{"role": "user", "content": "hola"}],
+                "stream": false,
+                "response_format": {"type": "json_object"}
+            })
+        );
+        assert!(opencode.get("format").is_none());
+    }
+
+    #[test]
+    fn text_payload_has_no_json_format_for_either_provider() {
+        let expected = serde_json::json!({
+            "model": "m",
+            "messages": [{"role": "user", "content": "p"}],
+            "stream": false
+        });
+        assert_eq!(
+            build_chat_payload(AiProvider::Ollama, "m", "p", false),
+            expected
+        );
+        assert_eq!(
+            build_chat_payload(AiProvider::OpenCode, "m", "p", false),
+            expected
+        );
+    }
+
+    #[test]
+    fn opencode_headers_carry_auth_session_and_user_agent() {
+        let headers = request_headers(AiProvider::OpenCode, "ses_abc", Some("oc_sk_test"));
+        let map = headers
+            .into_iter()
+            .collect::<std::collections::HashMap<_, _>>();
+        assert_eq!(
+            map.get("Authorization").map(String::as_str),
+            Some("Bearer oc_sk_test")
+        );
+        assert_eq!(
+            map.get("x-opencode-session").map(String::as_str),
+            Some("ses_abc")
+        );
+        let user_agent = map.get("User-Agent").map(String::as_str).unwrap_or("");
+        assert_eq!(
+            user_agent,
+            format!("cliptube-ai/{}", env!("CARGO_PKG_VERSION"))
+        );
+    }
+
+    #[test]
+    fn opencode_headers_skip_absent_or_unusable_tokens() {
+        for token in [None, Some(""), Some("   "), Some("with space")] {
+            let map = request_headers(AiProvider::OpenCode, "ses_abc", token)
+                .into_iter()
+                .collect::<std::collections::HashMap<_, _>>();
+            assert!(
+                !map.contains_key("Authorization"),
+                "token {token:?} must not produce an Authorization header"
+            );
+            assert!(map.contains_key("x-opencode-session"));
+            assert!(map.contains_key("User-Agent"));
+        }
+    }
+
+    #[test]
+    fn ollama_headers_stay_empty() {
+        assert!(
+            request_headers(AiProvider::Ollama, "ses_abc", Some("oc_sk_test")).is_empty(),
+            "ollama requests must not gain Authorization or x-opencode-session headers"
+        );
+    }
+
+    #[test]
+    fn models_url_follows_provider() {
+        assert_eq!(
+            resolve_models_url(
+                AiProvider::Ollama,
+                "http://127.0.0.1:11434/api/chat",
+                "ignored"
+            ),
+            "http://127.0.0.1:11434/api/tags"
+        );
+        assert_eq!(
+            resolve_models_url(AiProvider::Ollama, "http://host:1234/", "ignored"),
+            "http://host:1234/api/tags"
+        );
+        assert_eq!(
+            resolve_models_url(
+                AiProvider::OpenCode,
+                "https://opencode.ai/inference/go/openai/v1/chat/completions",
+                "https://example.test/v1/models"
+            ),
+            "https://example.test/v1/models"
+        );
+    }
+
+    #[test]
+    fn models_body_parsing_sorts_dedups_and_tolerates_empty_data() {
+        let openai = r#"{"data":[{"id":"b"},{"id":"a"},{"id":"b"},{}]}"#;
+        assert_eq!(
+            parse_models_body(AiProvider::OpenCode, openai).unwrap(),
+            vec!["a".to_string(), "b".to_string()]
+        );
+        assert_eq!(
+            parse_models_body(AiProvider::OpenCode, r#"{"object":"list"}"#).unwrap(),
+            Vec::<String>::new()
+        );
+        let ollama = r#"{"models":[{"name":"z"},{"name":"y"},{"name":"z"},{"name":" "}]}"#;
+        assert_eq!(
+            parse_models_body(AiProvider::Ollama, ollama).unwrap(),
+            vec!["y".to_string(), "z".to_string()]
+        );
+    }
+
+    #[test]
+    fn response_content_is_read_from_provider_envelope() {
+        assert_eq!(
+            extract_content(AiProvider::Ollama, r#"{"message":{"content":" hola "}}"#).unwrap(),
+            "hola"
+        );
+        assert_eq!(
+            extract_content(
+                AiProvider::OpenCode,
+                r#"{"choices":[{"message":{"content":" hola "}}]}"#
+            )
+            .unwrap(),
+            "hola"
+        );
+        assert_eq!(
+            extract_content(AiProvider::OpenCode, r#"{"choices":[]}"#).unwrap(),
+            ""
+        );
+    }
+
+    #[test]
+    fn from_lookup_keeps_legacy_ollama_defaults() {
+        let service = SummaryService::from_lookup(|_| None);
+        assert_eq!(service.provider(), AiProvider::Ollama);
+        assert_eq!(service.endpoint(), "http://127.0.0.1:11434/api/chat");
+        assert_eq!(service.models_url(), "http://127.0.0.1:11434/api/tags");
+        assert_eq!(service.model_name(), "");
+        assert!(!service.has_api_token());
+    }
+
+    #[test]
+    fn from_lookup_reads_opencode_settings() {
+        let env = std::collections::HashMap::from([
+            ("AI_PROVIDER", "opencode"),
+            ("OPENCODE_MODEL", "go-model"),
+            ("OPENCODE_API_KEY", "  oc_sk_test  "),
+        ]);
+        let service =
+            SummaryService::from_lookup(|key| env.get(key).map(|value| value.to_string()));
+        assert_eq!(service.provider(), AiProvider::OpenCode);
+        assert_eq!(service.endpoint(), OPENCODE_DEFAULT_CHAT_URL);
+        assert_eq!(service.models_url(), OPENCODE_DEFAULT_MODELS_URL);
+        assert_eq!(service.model_name(), "go-model");
+        assert!(service.has_api_token());
+        assert!(!service.session_id().is_empty());
+    }
+
+    #[test]
+    fn ollama_status_text_is_unchanged() {
+        assert_eq!(
+            summary_status(AiProvider::Ollama, "llama3", 1),
+            "Resumen IA generado con Ollama local (llama3)."
+        );
+        assert_eq!(
+            summary_status(AiProvider::Ollama, "llama3", 3),
+            "Resumen IA generado con Ollama local (llama3) usando 3 bloques del transcript limpio."
+        );
+        assert_eq!(
+            summary_status(AiProvider::OpenCode, "go-model", 1),
+            "Resumen IA generado con OpenCode Go (go-model)."
+        );
+    }
+
+    #[test]
+    fn from_env_for_builds_the_requested_provider() {
+        let opencode = SummaryService::from_env_for(AiProvider::OpenCode);
+        assert_eq!(opencode.provider(), AiProvider::OpenCode);
+        assert!(
+            opencode
+                .endpoint()
+                .starts_with("https://opencode.ai/inference/go")
+        );
+        assert!(opencode.models_url().ends_with("/v1/models"));
+
+        let ollama = SummaryService::from_env_for(AiProvider::Ollama);
+        assert_eq!(ollama.provider(), AiProvider::Ollama);
+        assert_eq!(
+            resolve_models_url(ollama.provider(), ollama.endpoint(), ollama.models_url()),
+            ollama.models_url()
+        );
+    }
+
+    #[test]
+    fn session_id_is_stable_and_well_formed() {
+        let id = process_session_id();
+        assert!(id.starts_with("ses_"), "unexpected session id: {id}");
+        assert_eq!(id.len(), 4 + 32, "unexpected session id: {id}");
+        assert!(
+            id[4..].chars().all(|c| c.is_ascii_hexdigit()),
+            "unexpected session id: {id}"
+        );
+        assert_eq!(id, process_session_id());
+    }
+
+    #[test]
+    fn with_endpoint_keeps_ollama_models_url_in_sync() {
+        let service =
+            SummaryService::from_lookup(|_| None).with_endpoint("http://192.168.1.5:1111/api/chat");
+        assert_eq!(service.models_url(), "http://192.168.1.5:1111/api/tags");
+        assert_eq!(
+            resolve_models_url(service.provider(), service.endpoint(), service.models_url()),
+            "http://192.168.1.5:1111/api/tags"
+        );
+    }
+
+    #[test]
+    fn with_api_token_trims_and_clears() {
+        let base = SummaryService::from_lookup(|_| None).with_provider(AiProvider::OpenCode);
+        let with_token = base.with_api_token("  oc_sk_test  ");
+        assert!(with_token.has_api_token());
+        assert!(!base.with_api_token("   ").has_api_token());
+        assert!(!base.with_api_token("").has_api_token());
+    }
+
+    #[test]
+    fn debug_output_redacts_api_token() {
+        let service = SummaryService::from_lookup(|_| None)
+            .with_provider(AiProvider::OpenCode)
+            .with_api_token("oc_sk_secret_value");
+        let debug = format!("{service:?}");
+        assert!(
+            !debug.contains("oc_sk_secret_value"),
+            "api token leaked into Debug: {debug}"
+        );
+        assert!(debug.contains("redacted"), "Debug output: {debug}");
     }
 
     #[test]

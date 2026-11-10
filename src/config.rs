@@ -25,7 +25,45 @@ pub fn validate_startup_config() -> Result<(), String> {
     parse_positive_usize_env("OLLAMA_CHUNK_SIZE")?;
     parse_positive_usize_env("OLLAMA_MAX_CHUNKS")?;
 
+    validate_ai_provider_config()?;
+
     validate_proxy_config()?;
+
+    Ok(())
+}
+
+fn validate_ai_provider_config() -> Result<(), String> {
+    validate_ai_provider_settings(
+        env::var("AI_PROVIDER").ok().as_deref(),
+        env::var("OPENCODE_CHAT_URL").ok().as_deref(),
+        env::var("OPENCODE_MODELS_URL").ok().as_deref(),
+    )
+}
+
+fn validate_ai_provider_settings(
+    provider: Option<&str>,
+    opencode_chat_url: Option<&str>,
+    opencode_models_url: Option<&str>,
+) -> Result<(), String> {
+    if let Some(raw) = provider
+        && !raw.trim().is_empty()
+        && crate::ai::AiProvider::from_str(raw).is_none()
+    {
+        return Err(format!(
+            "AI_PROVIDER debe ser \"ollama\" u \"opencode\" (actual: {raw})"
+        ));
+    }
+
+    for (var_name, value) in [
+        ("OPENCODE_CHAT_URL", opencode_chat_url),
+        ("OPENCODE_MODELS_URL", opencode_models_url),
+    ] {
+        if let Some(value) = value
+            && !value.trim().is_empty()
+        {
+            validate_http_url(var_name, value)?;
+        }
+    }
 
     Ok(())
 }
@@ -106,4 +144,54 @@ fn parse_positive_usize_env(var_name: &str) -> Result<(), String> {
         return Err(format!("{var_name} debe ser mayor a 0"));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ai_provider_accepts_supported_values() {
+        assert!(validate_ai_provider_settings(None, None, None).is_ok());
+        assert!(validate_ai_provider_settings(Some("ollama"), None, None).is_ok());
+        assert!(validate_ai_provider_settings(Some("OpenCode"), None, None).is_ok());
+        assert!(validate_ai_provider_settings(Some("  opencode  "), None, None).is_ok());
+        assert!(validate_ai_provider_settings(Some("   "), None, None).is_ok());
+    }
+
+    #[test]
+    fn ai_provider_rejects_unknown_values() {
+        let error = validate_ai_provider_settings(Some("gpt-4"), None, None).unwrap_err();
+        assert!(
+            error.contains("AI_PROVIDER") && error.contains("gpt-4"),
+            "unexpected error: {error}"
+        );
+        assert!(error.contains("ollama") && error.contains("opencode"));
+    }
+
+    #[test]
+    fn opencode_urls_are_validated_when_set() {
+        assert!(
+            validate_ai_provider_settings(
+                None,
+                Some("https://opencode.ai/inference/go/openai/v1/chat/completions"),
+                Some("https://opencode.ai/inference/go/v1/models")
+            )
+            .is_ok()
+        );
+        assert!(validate_ai_provider_settings(None, Some(""), Some("  ")).is_ok());
+
+        let error =
+            validate_ai_provider_settings(None, Some("ftp://example.test/chat"), None).unwrap_err();
+        assert!(
+            error.contains("OPENCODE_CHAT_URL") && error.contains("http://"),
+            "unexpected error: {error}"
+        );
+
+        let error = validate_ai_provider_settings(None, None, Some("not a url")).unwrap_err();
+        assert!(
+            error.contains("OPENCODE_MODELS_URL"),
+            "unexpected error: {error}"
+        );
+    }
 }

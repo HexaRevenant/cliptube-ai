@@ -26,7 +26,7 @@ pub(crate) fn build_chunk_prompt(
 
 pub(crate) fn build_combine_prompt(
     url: &str,
-    partials: &[super::OllamaSummaryJson],
+    partials: &[super::AiSummaryJson],
     style: OutputStyle,
     response_language: &str,
 ) -> String {

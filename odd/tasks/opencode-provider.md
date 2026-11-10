@@ -94,3 +94,11 @@ Respuestas del humano que fijan el alcance:
 - Assess nativo (RDD on) sobre `ed57519..HEAD`: `reviewDue=false` (`under_budget`) aun después de escalar Task Size item 2 (security); el plan nativo no pide revisión para este candidato. La verificación independiente que sí corresponde por item 2 está hecha (dos pasadas).
 - No verificado (sin key real ni red): que el gateway acepte el `Bearer`, que `/v1/models` devuelva `data[].id`, y que `response_format` json_object se honre en los modelos de Go. En caso de rechazo, el error es visible (401/403/404 → fallback extractivo con el status en el texto) y el token nunca aparece en ese texto.
 - Entrega: la rama `feat/opencode-provider` queda lista con 5 commits (`5c33106`, `c63bb28`, `b8665e5`, `4904450`, `efd0caa`). Push, PR y merge son decisión del humano.
+
+**L10** Cadena de review nativa por slices (RDD on, tras `lens_context_budget_exceeded` con el candidato completo):
+- El proveedor fija la base del candidato; el primer intento con todo el feature (`ad7aaca..596f00d`, 16 paths) excedió el budget de contexto del revisor y no creó autoridad.
+- Slice 1 (`5c33106` + commits locales previos): aprobado y burn (`review-f8bf1282c33ae9b0`). Corrección aplicada: `7a1c475` SOCKS5 con `Proxy::all` (hallazgo CRITICAL real) y `Duration` importado de `std` (el BLOCKER era falso: el import existía en la línea 10).
+- Slice 2 (`2e21532`, core IA, 4 lentes): aprobado y burn (`review-127b22e97a79d01f`). Advisory: `R3-EMPTY-OPENCODE-URLS` refutado, más 7 findings informativos.
+- Slice 3 (`2401f47`, app/UI/i18n/docs): refuter marcó `R3-ENV-PERSIST` (CRITICAL, real): el autosave copiaba a disco el proveedor/URLs/modelo/key resueltos del entorno. Primera corrección rechazada por el validador (borraba valores ya persistidos por el usuario); versión final en `8579411` con `PersistedAiFields` + dos tests. La lineage quedó `escalated` y el proveedor pide un `review recover` auditado hacia `review-369bb62d797f8d78` antes de re-revisar el candidato corregido.
+- Pendiente de review: `361c1df` (fallback al proveedor elegido), `a6158dc` (guardas), `cd16654` (docs).
+- Checks al cerrar este tramo: 83 tests verdes, `clippy -D warnings` y `fmt --check` limpios.

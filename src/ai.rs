@@ -34,10 +34,6 @@ pub enum AiProvider {
 
 impl AiProvider {
     /// Every supported provider, in UI order.
-    #[allow(
-        dead_code,
-        reason = "consumed by the provider selector in work unit C2"
-    )]
     pub const ALL: [Self; 2] = [Self::Ollama, Self::OpenCode];
 
     /// Stable, persisted identifier (`AI_PROVIDER` values).
@@ -58,10 +54,6 @@ impl AiProvider {
     }
 
     /// Human label for the UI.
-    #[allow(
-        dead_code,
-        reason = "consumed by the provider selector in work unit C2"
-    )]
     pub fn label(self) -> &'static str {
         match self {
             Self::Ollama => "Ollama",
@@ -190,7 +182,6 @@ impl SummaryService {
 
     /// Environment defaults for an explicit provider, ignoring `AI_PROVIDER`.
     /// The app layer uses this when the UI switches provider.
-    #[allow(dead_code, reason = "consumed by the provider switch in work unit C2")]
     pub fn from_env_for(provider: AiProvider) -> Self {
         Self::build(provider, &|key| std::env::var(key).ok())
     }
@@ -298,14 +289,12 @@ impl SummaryService {
 
     /// Switch backend. The caller is responsible for supplying the matching
     /// endpoint, `models_url` and model through the other builders.
-    #[allow(dead_code, reason = "consumed by the provider switch in work unit C2")]
     pub fn with_provider(&self, provider: AiProvider) -> Self {
         let mut cloned = self.clone();
         cloned.provider = provider;
         cloned
     }
 
-    #[allow(dead_code, reason = "consumed by the models refresh in work unit C2")]
     pub fn with_models_url(&self, models_url: impl Into<String>) -> Self {
         let mut cloned = self.clone();
         cloned.models_url = models_url.into();
@@ -313,7 +302,6 @@ impl SummaryService {
     }
 
     /// Set the API token. Blank input clears it.
-    #[allow(dead_code, reason = "consumed by the API key field in work unit C2")]
     pub fn with_api_token(&self, api_token: impl Into<String>) -> Self {
         let mut cloned = self.clone();
         let token = api_token.into();
@@ -323,10 +311,6 @@ impl SummaryService {
     }
 
     /// Whether an API token is configured. The token itself is never exposed.
-    #[allow(
-        dead_code,
-        reason = "consumed by the API key field hint in work unit C2"
-    )]
     pub fn has_api_token(&self) -> bool {
         self.api_token
             .as_ref()

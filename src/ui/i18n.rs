@@ -131,13 +131,28 @@ impl UiLanguage {
         match self {
             Self::Fr => match key {
                 "app_desc" => Some(
-                    "Application native en Rust. Récupère la transcription, génère un résumé avec Ollama et produit un texte prêt à partager.",
+                    "Application native en Rust. Récupère la transcription, génère un résumé avec le fournisseur d'IA actif et produit un texte prêt à partager.",
                 ),
                 "status_init" => Some("Collez une URL ou un ID YouTube puis générez un résumé."),
                 "video" => Some("Vidéo"),
                 "languages" => Some("Langues"),
                 "model" => Some("Modèle"),
-                "reload_models" => Some("Recharger les modèles depuis Ollama"),
+                "ai_provider" => Some("Fournisseur d'IA"),
+                "provider_desc" => Some(
+                    "Ollama tourne sur votre machine ; OpenCode Go utilise votre API key et découvre les modèles via la passerelle.",
+                ),
+                "opencode_chat_url" => Some("Chat URL"),
+                "opencode_chat_url_hint" => Some("Par défaut : endpoint de chat d'OpenCode Go"),
+                "opencode_models_url" => Some("Models URL (facultatif)"),
+                "opencode_models_url_hint" => {
+                    Some("Par défaut : endpoint de modèles d'OpenCode Go")
+                }
+                "api_key" => Some("API key"),
+                "api_key_hint" => Some("Collez votre API key OpenCode (commence par oc_sk_)"),
+                "api_key_stored_plaintext" => Some(
+                    "La clé est stockée en clair dans le fichier de paramètres local de l'app ; définir OPENCODE_API_KEY dans l'environnement est plus sûr.",
+                ),
+                "reload_models" => Some("Recharger les modèles du fournisseur d'IA actif"),
                 "custom_model" => Some("modèle personnalisé"),
                 "format" => Some("Format"),
                 "run" => Some("Récupérer la transcription et résumer"),
@@ -176,14 +191,14 @@ impl UiLanguage {
                 ),
                 "status_improved" => Some("Texte final amélioré avec l’IA."),
                 "status_chat_ready" => Some("Réponse du chat prête."),
-                "models_loaded" => Some("Modèles chargés depuis Ollama"),
+                "models_loaded" => Some("Modèles chargés depuis le fournisseur d'IA actif"),
                 "status_need_transcript" => {
                     Some("Vous devez d’abord récupérer la transcription de la vidéo.")
                 }
                 "status_need_question" => Some("Écrivez une question pour l’IA."),
                 "status_consulting_ai" => Some("Consultation de l’IA..."),
                 "status_loading_models" => {
-                    Some("Chargement des modèles disponibles depuis Ollama...")
+                    Some("Chargement des modèles disponibles du fournisseur d'IA actif...")
                 }
                 "clipboard_ok" => Some("Texte final copié dans le presse-papiers."),
                 "models_noun" => Some("modèles"),
@@ -205,7 +220,7 @@ impl UiLanguage {
             },
             Self::De => match key {
                 "app_desc" => Some(
-                    "Native Rust-App. Holt das Transkript, erstellt mit Ollama eine Zusammenfassung und baut sofort teilbaren Text.",
+                    "Native Rust-App. Holt das Transkript, erstellt mit dem aktiven KI-Anbieter eine Zusammenfassung und baut sofort teilbaren Text.",
                 ),
                 "status_init" => Some(
                     "Fügen Sie eine YouTube-URL oder -ID ein und erzeugen Sie eine Zusammenfassung.",
@@ -213,7 +228,20 @@ impl UiLanguage {
                 "video" => Some("Video"),
                 "languages" => Some("Sprachen"),
                 "model" => Some("Modell"),
-                "reload_models" => Some("Modelle aus Ollama neu laden"),
+                "ai_provider" => Some("KI-Anbieter"),
+                "provider_desc" => Some(
+                    "Ollama läuft auf Ihrem Rechner; OpenCode Go nutzt Ihren API key und lädt die Modelle über das Gateway.",
+                ),
+                "opencode_chat_url" => Some("Chat URL"),
+                "opencode_chat_url_hint" => Some("Standard: Chat-Endpoint von OpenCode Go"),
+                "opencode_models_url" => Some("Models URL (optional)"),
+                "opencode_models_url_hint" => Some("Standard: Modell-Endpoint von OpenCode Go"),
+                "api_key" => Some("API key"),
+                "api_key_hint" => Some("Fügen Sie Ihren OpenCode API key ein (beginnt mit oc_sk_)"),
+                "api_key_stored_plaintext" => Some(
+                    "Der Schlüssel wird im Klartext in der lokalen Einstellungsdatei der App gespeichert; OPENCODE_API_KEY in der Umgebung ist sicherer.",
+                ),
+                "reload_models" => Some("Modelle des aktiven KI-Anbieters neu laden"),
                 "custom_model" => Some("benutzerdefiniertes Modell"),
                 "format" => Some("Format"),
                 "run" => Some("Transkript holen und zusammenfassen"),
@@ -252,13 +280,15 @@ impl UiLanguage {
                 ),
                 "status_improved" => Some("Finaler Text mit KI verbessert."),
                 "status_chat_ready" => Some("Chat-Antwort bereit."),
-                "models_loaded" => Some("Aus Ollama geladene Modelle"),
+                "models_loaded" => Some("Vom aktiven KI-Anbieter geladene Modelle"),
                 "status_need_transcript" => {
                     Some("Sie müssen zuerst das Transkript des Videos abrufen.")
                 }
                 "status_need_question" => Some("Schreiben Sie eine Frage für die KI."),
                 "status_consulting_ai" => Some("KI wird konsultiert..."),
-                "status_loading_models" => Some("Verfügbare Modelle von Ollama werden geladen..."),
+                "status_loading_models" => {
+                    Some("Verfügbare Modelle des aktiven KI-Anbieters werden geladen...")
+                }
                 "clipboard_ok" => Some("Finaler Text in die Zwischenablage kopiert."),
                 "models_noun" => Some("Modelle"),
                 "summary" => Some("Zusammenfassung"),
@@ -281,13 +311,28 @@ impl UiLanguage {
             },
             Self::Ja => match key {
                 "app_desc" => Some(
-                    "Rust 製のネイティブアプリ。文字起こしを取得し、Ollama で要約を生成し、共有しやすいテキストを作成します。",
+                    "Rust 製のネイティブアプリ。文字起こしを取得し、有効な AI プロバイダーで要約を生成し、共有しやすいテキストを作成します。",
                 ),
                 "status_init" => Some("YouTube の URL または ID を貼り付けて要約を生成します。"),
                 "video" => Some("動画"),
                 "languages" => Some("言語"),
                 "model" => Some("モデル"),
-                "reload_models" => Some("Ollama からモデルを再読み込み"),
+                "ai_provider" => Some("AI プロバイダー"),
+                "provider_desc" => Some(
+                    "Ollama はローカルで動作し、OpenCode Go は API key を使ってゲートウェイからモデルを取得します。",
+                ),
+                "opencode_chat_url" => Some("Chat URL"),
+                "opencode_chat_url_hint" => Some("既定: OpenCode Go のチャットエンドポイント"),
+                "opencode_models_url" => Some("Models URL（任意）"),
+                "opencode_models_url_hint" => Some("既定: OpenCode Go のモデルエンドポイント"),
+                "api_key" => Some("API key"),
+                "api_key_hint" => {
+                    Some("OpenCode の API key を貼り付けてください（oc_sk_ で始まります）")
+                }
+                "api_key_stored_plaintext" => Some(
+                    "キーはアプリのローカル設定ファイルに平文で保存されます。環境変数 OPENCODE_API_KEY の使用がより安全です。",
+                ),
+                "reload_models" => Some("有効な AI プロバイダーからモデルを再読み込み"),
                 "custom_model" => Some("カスタムモデル"),
                 "format" => Some("形式"),
                 "run" => Some("文字起こしを取得して要約"),
@@ -322,11 +367,13 @@ impl UiLanguage {
                 ),
                 "status_improved" => Some("AI により最終テキストを改善しました。"),
                 "status_chat_ready" => Some("チャットの応答が準備できました。"),
-                "models_loaded" => Some("Ollama から読み込んだモデル"),
+                "models_loaded" => Some("有効な AI プロバイダーから読み込んだモデル"),
                 "status_need_transcript" => Some("まず動画の文字起こしを取得してください。"),
                 "status_need_question" => Some("AI への質問を入力してください。"),
                 "status_consulting_ai" => Some("AI に問い合わせ中..."),
-                "status_loading_models" => Some("Ollama から利用可能なモデルを読み込んでいます..."),
+                "status_loading_models" => {
+                    Some("有効な AI プロバイダーから利用可能なモデルを読み込んでいます...")
+                }
                 "clipboard_ok" => Some("最終テキストをクリップボードにコピーしました。"),
                 "models_noun" => Some("モデル"),
                 "summary" => Some("要約"),
@@ -347,13 +394,26 @@ impl UiLanguage {
             },
             Self::ZhHans => match key {
                 "app_desc" => Some(
-                    "原生 Rust 应用。获取转录内容，使用 Ollama 生成摘要，并整理出可直接分享的文本。",
+                    "原生 Rust 应用。获取转录内容，使用当前 AI 提供方生成摘要，并整理出可直接分享的文本。",
                 ),
                 "status_init" => Some("粘贴 YouTube 链接或 ID 并生成摘要。"),
                 "video" => Some("视频"),
                 "languages" => Some("语言"),
                 "model" => Some("模型"),
-                "reload_models" => Some("从 Ollama 重新加载模型"),
+                "ai_provider" => Some("AI 提供方"),
+                "provider_desc" => {
+                    Some("Ollama 在本机运行；OpenCode Go 使用你的 API key 并从网关获取模型。")
+                }
+                "opencode_chat_url" => Some("Chat URL"),
+                "opencode_chat_url_hint" => Some("默认：OpenCode Go 聊天端点"),
+                "opencode_models_url" => Some("Models URL（可选）"),
+                "opencode_models_url_hint" => Some("默认：OpenCode Go 模型端点"),
+                "api_key" => Some("API key"),
+                "api_key_hint" => Some("粘贴你的 OpenCode API key（以 oc_sk_ 开头）"),
+                "api_key_stored_plaintext" => Some(
+                    "密钥以明文保存在应用的本地设置文件中；使用环境变量 OPENCODE_API_KEY 更安全。",
+                ),
+                "reload_models" => Some("从当前 AI 提供方重新加载模型"),
                 "custom_model" => Some("自定义模型"),
                 "format" => Some("格式"),
                 "run" => Some("获取转录并总结"),
@@ -382,11 +442,11 @@ impl UiLanguage {
                 }
                 "status_improved" => Some("最终文本已通过 AI 改进。"),
                 "status_chat_ready" => Some("聊天回复已准备好。"),
-                "models_loaded" => Some("已从 Ollama 加载的模型"),
+                "models_loaded" => Some("已从当前 AI 提供方加载的模型"),
                 "status_need_transcript" => Some("请先获取视频的转录内容。"),
                 "status_need_question" => Some("请为 AI 输入一个问题。"),
                 "status_consulting_ai" => Some("正在咨询 AI..."),
-                "status_loading_models" => Some("正在从 Ollama 加载可用模型..."),
+                "status_loading_models" => Some("正在从当前 AI 提供方加载可用模型..."),
                 "clipboard_ok" => Some("最终文本已复制到剪贴板。"),
                 "models_noun" => Some("个模型"),
                 "summary" => Some("摘要"),
@@ -407,13 +467,26 @@ impl UiLanguage {
             },
             Self::Ru => match key {
                 "app_desc" => Some(
-                    "Нативное приложение на Rust. Получает транскрипт, генерирует сводку через Ollama и собирает готовый к отправке текст.",
+                    "Нативное приложение на Rust. Получает транскрипт, генерирует сводку через активного AI-провайдера и собирает готовый к отправке текст.",
                 ),
                 "status_init" => Some("Вставьте URL или ID YouTube и создайте сводку."),
                 "video" => Some("Видео"),
                 "languages" => Some("Языки"),
                 "model" => Some("Модель"),
-                "reload_models" => Some("Перезагрузить модели из Ollama"),
+                "ai_provider" => Some("AI-провайдер"),
+                "provider_desc" => Some(
+                    "Ollama работает локально; OpenCode Go использует ваш API key и получает модели с шлюза.",
+                ),
+                "opencode_chat_url" => Some("Chat URL"),
+                "opencode_chat_url_hint" => Some("По умолчанию: эндпоинт чата OpenCode Go"),
+                "opencode_models_url" => Some("Models URL (необязательно)"),
+                "opencode_models_url_hint" => Some("По умолчанию: эндпоинт моделей OpenCode Go"),
+                "api_key" => Some("API key"),
+                "api_key_hint" => Some("Вставьте ваш API key OpenCode (начинается с oc_sk_)"),
+                "api_key_stored_plaintext" => Some(
+                    "Ключ хранится в открытом виде в локальном файле настроек приложения; надёжнее задать OPENCODE_API_KEY в окружении.",
+                ),
+                "reload_models" => Some("Перезагрузить модели активного AI-провайдера"),
                 "custom_model" => Some("пользовательская модель"),
                 "format" => Some("Формат"),
                 "run" => Some("Получить транскрипт и сводку"),
@@ -448,11 +521,13 @@ impl UiLanguage {
                 ),
                 "status_improved" => Some("Итоговый текст улучшен с помощью ИИ."),
                 "status_chat_ready" => Some("Ответ чата готов."),
-                "models_loaded" => Some("Модели, загруженные из Ollama"),
+                "models_loaded" => Some("Модели, загруженные от активного AI-провайдера"),
                 "status_need_transcript" => Some("Сначала нужно получить транскрипт видео."),
                 "status_need_question" => Some("Введите вопрос для ИИ."),
                 "status_consulting_ai" => Some("Обращение к ИИ..."),
-                "status_loading_models" => Some("Загрузка доступных моделей из Ollama..."),
+                "status_loading_models" => {
+                    Some("Загрузка доступных моделей от активного AI-провайдера...")
+                }
                 "clipboard_ok" => Some("Итоговый текст скопирован в буфер обмена."),
                 "models_noun" => Some("моделей"),
                 "summary" => Some("Сводка"),
@@ -473,13 +548,26 @@ impl UiLanguage {
             },
             Self::Ar => match key {
                 "app_desc" => Some(
-                    "تطبيق Rust أصلي. يجلب النص المفرغ، ويولّد ملخصًا عبر Ollama، ويجهز نصًا قابلًا للمشاركة.",
+                    "تطبيق Rust أصلي. يجلب النص المفرغ، ويولّد ملخصًا عبر مزوّد الذكاء الاصطناعي النشط، ويجهز نصًا قابلًا للمشاركة.",
                 ),
                 "status_init" => Some("ألصق رابط YouTube أو المعرّف ثم أنشئ ملخصًا."),
                 "video" => Some("الفيديو"),
                 "languages" => Some("اللغات"),
                 "model" => Some("النموذج"),
-                "reload_models" => Some("إعادة تحميل النماذج من Ollama"),
+                "ai_provider" => Some("مزوّد الذكاء الاصطناعي"),
+                "provider_desc" => Some(
+                    "يعمل Ollama على جهازك، ويستخدم OpenCode Go مفتاح API key الخاص بك ويجلب النماذج من البوابة.",
+                ),
+                "opencode_chat_url" => Some("Chat URL"),
+                "opencode_chat_url_hint" => Some("الافتراضي: نقطة نهاية الدردشة في OpenCode Go"),
+                "opencode_models_url" => Some("Models URL (اختياري)"),
+                "opencode_models_url_hint" => Some("الافتراضي: نقطة نهاية النماذج في OpenCode Go"),
+                "api_key" => Some("API key"),
+                "api_key_hint" => Some("ألصق مفتاح OpenCode API key (يبدأ بـ oc_sk_)"),
+                "api_key_stored_plaintext" => Some(
+                    "يُحفظ المفتاح كنص صريح في ملف إعدادات التطبيق المحلي؛ استخدام OPENCODE_API_KEY في البيئة أكثر أمانًا.",
+                ),
+                "reload_models" => Some("إعادة تحميل النماذج من مزوّد الذكاء الاصطناعي النشط"),
                 "custom_model" => Some("نموذج مخصص"),
                 "format" => Some("التنسيق"),
                 "run" => Some("جلب النص المفرغ وتلخيصه"),
@@ -508,11 +596,13 @@ impl UiLanguage {
                 }
                 "status_improved" => Some("تم تحسين النص النهائي بالذكاء الاصطناعي."),
                 "status_chat_ready" => Some("رد الدردشة جاهز."),
-                "models_loaded" => Some("النماذج المحمّلة من Ollama"),
+                "models_loaded" => Some("النماذج المحمّلة من مزوّد الذكاء الاصطناعي النشط"),
                 "status_need_transcript" => Some("يجب أولًا جلب النص المفرغ للفيديو."),
                 "status_need_question" => Some("اكتب سؤالًا للذكاء الاصطناعي."),
                 "status_consulting_ai" => Some("جارٍ استشارة الذكاء الاصطناعي..."),
-                "status_loading_models" => Some("جارٍ تحميل النماذج المتاحة من Ollama..."),
+                "status_loading_models" => {
+                    Some("جارٍ تحميل النماذج المتاحة من مزوّد الذكاء الاصطناعي النشط...")
+                }
                 "clipboard_ok" => Some("تم نسخ النص النهائي إلى الحافظة."),
                 "models_noun" => Some("نماذج"),
                 "summary" => Some("الملخص"),
@@ -533,13 +623,26 @@ impl UiLanguage {
             },
             Self::Hi => match key {
                 "app_desc" => Some(
-                    "Rust में बना नेटिव ऐप। ट्रांसक्रिप्ट लाता है, Ollama से सारांश बनाता है और साझा करने लायक टेक्स्ट तैयार करता है।",
+                    "Rust में बना नेटिव ऐप। ट्रांसक्रिप्ट लाता है, सक्रिय AI प्रोवाइडर से सारांश बनाता है और साझा करने लायक टेक्स्ट तैयार करता है।",
                 ),
                 "status_init" => Some("YouTube URL या ID पेस्ट करें और सारांश बनाएं।"),
                 "video" => Some("वीडियो"),
                 "languages" => Some("भाषाएँ"),
                 "model" => Some("मॉडल"),
-                "reload_models" => Some("Ollama से मॉडल फिर से लोड करें"),
+                "ai_provider" => Some("AI प्रोवाइडर"),
+                "provider_desc" => Some(
+                    "Ollama आपकी मशीन पर चलता है; OpenCode Go आपकी API key का उपयोग करता है और गेटवे से मॉडल लाता है।",
+                ),
+                "opencode_chat_url" => Some("Chat URL"),
+                "opencode_chat_url_hint" => Some("डिफ़ॉल्ट: OpenCode Go चैट एंडपॉइंट"),
+                "opencode_models_url" => Some("Models URL (वैकल्पिक)"),
+                "opencode_models_url_hint" => Some("डिफ़ॉल्ट: OpenCode Go मॉडल एंडपॉइंट"),
+                "api_key" => Some("API key"),
+                "api_key_hint" => Some("अपनी OpenCode API key पेस्ट करें (oc_sk_ से शुरू होती है)"),
+                "api_key_stored_plaintext" => Some(
+                    "कुंजी ऐप की स्थानीय सेटिंग्स फ़ाइल में सादे टेक्स्ट में रहती है; एनवायरनमेंट में OPENCODE_API_KEY सेट करना अधिक सुरक्षित है।",
+                ),
+                "reload_models" => Some("सक्रिय AI प्रोवाइडर से मॉडल फिर से लोड करें"),
                 "custom_model" => Some("कस्टम मॉडल"),
                 "format" => Some("फ़ॉर्मेट"),
                 "run" => Some("ट्रांसक्रिप्ट लाएँ और सारांश बनाएँ"),
@@ -572,11 +675,13 @@ impl UiLanguage {
                 ),
                 "status_improved" => Some("AI ने अंतिम टेक्स्ट सुधार दिया है।"),
                 "status_chat_ready" => Some("चैट उत्तर तैयार है।"),
-                "models_loaded" => Some("Ollama से लोड किए गए मॉडल"),
+                "models_loaded" => Some("सक्रिय AI प्रोवाइडर से लोड किए गए मॉडल"),
                 "status_need_transcript" => Some("पहले वीडियो का ट्रांसक्रिप्ट लाना होगा।"),
                 "status_need_question" => Some("AI के लिए एक प्रश्न लिखें।"),
                 "status_consulting_ai" => Some("AI से परामर्श किया जा रहा है..."),
-                "status_loading_models" => Some("Ollama से उपलब्ध मॉडल लोड किए जा रहे हैं..."),
+                "status_loading_models" => {
+                    Some("सक्रिय AI प्रोवाइडर से उपलब्ध मॉडल लोड किए जा रहे हैं...")
+                }
                 "clipboard_ok" => Some("अंतिम टेक्स्ट क्लिपबोर्ड में कॉपी हो गया।"),
                 "models_noun" => Some("मॉडल"),
                 "summary" => Some("सारांश"),
@@ -607,18 +712,38 @@ impl UiLanguage {
             (_, "app_title") => "ClipTube AI",
             (
                 Self::Es,
-                "ollama_connection"
+                "ai_provider"
+                | "provider_desc"
                 | "connection_desc"
                 | "ollama_host"
                 | "ollama_port"
                 | "endpoint_override"
                 | "endpoint_override_hint"
                 | "effective_url"
-                | "status_invalid_connection",
+                | "status_invalid_connection"
+                | "opencode_chat_url"
+                | "opencode_chat_url_hint"
+                | "opencode_models_url"
+                | "opencode_models_url_hint"
+                | "api_key"
+                | "api_key_hint"
+                | "api_key_stored_plaintext",
             ) => match key {
-                "ollama_connection" => "Conexión Ollama",
+                "ai_provider" => "Proveedor de IA",
+                "provider_desc" => {
+                    "Ollama corre en tu equipo; OpenCode Go usa tu API key y descubre los modelos desde el gateway."
+                }
                 "connection_desc" => {
-                    "Configura host, puerto o un endpoint completo para usarlo tanto al cargar modelos como al resumir."
+                    "Host, puerto o endpoint completo de Ollama; se usan al cargar modelos y al resumir."
+                }
+                "opencode_chat_url" => "Chat URL",
+                "opencode_chat_url_hint" => "Por defecto: endpoint de chat de OpenCode Go",
+                "opencode_models_url" => "Models URL (opcional)",
+                "opencode_models_url_hint" => "Por defecto: endpoint de modelos de OpenCode Go",
+                "api_key" => "API key",
+                "api_key_hint" => "Pega tu API key de OpenCode (empieza con oc_sk_)",
+                "api_key_stored_plaintext" => {
+                    "La clave se guarda en texto plano en el archivo de configuración local de la app; usar OPENCODE_API_KEY en el entorno es más seguro."
                 }
                 "ollama_host" => "Host",
                 "ollama_port" => "Puerto",
@@ -632,18 +757,38 @@ impl UiLanguage {
             },
             (
                 Self::En,
-                "ollama_connection"
+                "ai_provider"
+                | "provider_desc"
                 | "connection_desc"
                 | "ollama_host"
                 | "ollama_port"
                 | "endpoint_override"
                 | "endpoint_override_hint"
                 | "effective_url"
-                | "status_invalid_connection",
+                | "status_invalid_connection"
+                | "opencode_chat_url"
+                | "opencode_chat_url_hint"
+                | "opencode_models_url"
+                | "opencode_models_url_hint"
+                | "api_key"
+                | "api_key_hint"
+                | "api_key_stored_plaintext",
             ) => match key {
-                "ollama_connection" => "Ollama connection",
+                "ai_provider" => "AI provider",
+                "provider_desc" => {
+                    "Ollama runs on your machine; OpenCode Go uses your API key and discovers models from the gateway."
+                }
                 "connection_desc" => {
-                    "Configure host, port, or a full endpoint override to use it for model loading and AI generation."
+                    "Ollama host, port, or full endpoint override; used for model loading and AI generation."
+                }
+                "opencode_chat_url" => "Chat URL",
+                "opencode_chat_url_hint" => "Default: OpenCode Go chat endpoint",
+                "opencode_models_url" => "Models URL (optional)",
+                "opencode_models_url_hint" => "Default: OpenCode Go models endpoint",
+                "api_key" => "API key",
+                "api_key_hint" => "Paste your OpenCode API key (starts with oc_sk_)",
+                "api_key_stored_plaintext" => {
+                    "The key is stored in plain text in the app's local settings file; setting OPENCODE_API_KEY in the environment is safer."
                 }
                 "ollama_host" => "Host",
                 "ollama_port" => "Port",
@@ -657,18 +802,38 @@ impl UiLanguage {
             },
             (
                 Self::Pt,
-                "ollama_connection"
+                "ai_provider"
+                | "provider_desc"
                 | "connection_desc"
                 | "ollama_host"
                 | "ollama_port"
                 | "endpoint_override"
                 | "endpoint_override_hint"
                 | "effective_url"
-                | "status_invalid_connection",
+                | "status_invalid_connection"
+                | "opencode_chat_url"
+                | "opencode_chat_url_hint"
+                | "opencode_models_url"
+                | "opencode_models_url_hint"
+                | "api_key"
+                | "api_key_hint"
+                | "api_key_stored_plaintext",
             ) => match key {
-                "ollama_connection" => "Conexão Ollama",
+                "ai_provider" => "Provedor de IA",
+                "provider_desc" => {
+                    "O Ollama roda na sua máquina; o OpenCode Go usa sua API key e descobre os modelos no gateway."
+                }
                 "connection_desc" => {
-                    "Configure host, porta ou um endpoint completo para usar no carregamento de modelos e na geração com IA."
+                    "Host, porta ou endpoint completo do Ollama; usados no carregamento de modelos e na geração com IA."
+                }
+                "opencode_chat_url" => "Chat URL",
+                "opencode_chat_url_hint" => "Padrão: endpoint de chat do OpenCode Go",
+                "opencode_models_url" => "Models URL (opcional)",
+                "opencode_models_url_hint" => "Padrão: endpoint de modelos do OpenCode Go",
+                "api_key" => "API key",
+                "api_key_hint" => "Cole sua API key do OpenCode (começa com oc_sk_)",
+                "api_key_stored_plaintext" => {
+                    "A chave fica em texto plano no arquivo de configuração local do app; usar OPENCODE_API_KEY no ambiente é mais seguro."
                 }
                 "ollama_host" => "Host",
                 "ollama_port" => "Porta",
@@ -736,13 +901,13 @@ impl UiLanguage {
                 | "message",
             ) => match key {
                 "app_desc" => {
-                    "App nativa en Rust. Obtiene transcript, genera resumen con Ollama y arma texto listo para compartir."
+                    "App nativa en Rust. Obtiene transcript, genera resumen con el proveedor de IA activo y arma texto listo para compartir."
                 }
                 "status_init" => "Pega una URL o ID de YouTube y genera un resumen.",
                 "video" => "Video",
                 "languages" => "Idiomas",
                 "model" => "Modelo",
-                "reload_models" => "Recargar modelos desde Ollama",
+                "reload_models" => "Recargar modelos del proveedor de IA activo",
                 "custom_model" => "modelo personalizado",
                 "format" => "Formato",
                 "run" => "Obtener transcript y resumir",
@@ -776,11 +941,11 @@ impl UiLanguage {
                 "status_improved" => "Texto final mejorado con IA.",
                 "status_chat_ready" => "Respuesta del chat lista.",
                 "status_loaded_from_history" => "Video cargado desde el historial.",
-                "models_loaded" => "Modelos cargados desde Ollama",
+                "models_loaded" => "Modelos cargados desde el proveedor de IA activo",
                 "status_need_transcript" => "Primero debes obtener el transcript del video.",
                 "status_need_question" => "Escribe una pregunta para la IA.",
                 "status_consulting_ai" => "Consultando a la IA...",
-                "status_loading_models" => "Consultando modelos disponibles en Ollama...",
+                "status_loading_models" => "Consultando modelos del proveedor de IA activo...",
                 "clipboard_ok" => "Texto final copiado al portapapeles.",
                 "models_noun" => "modelos",
                 "summary" => "Resumen",
@@ -861,13 +1026,13 @@ impl UiLanguage {
                 | "message",
             ) => match key {
                 "app_desc" => {
-                    "Native Rust app. Fetches transcript, generates a summary with Ollama, and builds share-ready text."
+                    "Native Rust app. Fetches transcript, generates a summary with the active AI provider, and builds share-ready text."
                 }
                 "status_init" => "Paste a YouTube URL or ID and generate a summary.",
                 "video" => "Video",
                 "languages" => "Languages",
                 "model" => "Model",
-                "reload_models" => "Reload models from Ollama",
+                "reload_models" => "Reload models from the active AI provider",
                 "custom_model" => "custom model",
                 "format" => "Format",
                 "run" => "Fetch transcript and summarize",
@@ -901,11 +1066,13 @@ impl UiLanguage {
                 "status_improved" => "Final text improved with AI.",
                 "status_chat_ready" => "Chat response ready.",
                 "status_loaded_from_history" => "Video loaded from history.",
-                "models_loaded" => "Models loaded from Ollama",
+                "models_loaded" => "Models loaded from the active AI provider",
                 "status_need_transcript" => "You need to fetch the video transcript first.",
                 "status_need_question" => "Write a question for the AI.",
                 "status_consulting_ai" => "Consulting the AI...",
-                "status_loading_models" => "Loading available models from Ollama...",
+                "status_loading_models" => {
+                    "Loading available models from the active AI provider..."
+                }
                 "clipboard_ok" => "Final text copied to clipboard.",
                 "models_noun" => "models",
                 "summary" => "Summary",
@@ -986,13 +1153,13 @@ impl UiLanguage {
                 | "message",
             ) => match key {
                 "app_desc" => {
-                    "App nativo em Rust. Busca a transcrição, gera resumo com Ollama e monta texto pronto para compartilhar."
+                    "App nativo em Rust. Busca a transcrição, gera resumo com o provedor de IA ativo e monta texto pronto para compartilhar."
                 }
                 "status_init" => "Cole uma URL ou ID do YouTube e gere um resumo.",
                 "video" => "Vídeo",
                 "languages" => "Idiomas",
                 "model" => "Modelo",
-                "reload_models" => "Recarregar modelos do Ollama",
+                "reload_models" => "Recarregar modelos do provedor de IA ativo",
                 "custom_model" => "modelo personalizado",
                 "format" => "Formato",
                 "run" => "Buscar transcrição e resumir",
@@ -1026,11 +1193,13 @@ impl UiLanguage {
                 "status_improved" => "Texto final melhorado com IA.",
                 "status_chat_ready" => "Resposta do chat pronta.",
                 "status_loaded_from_history" => "Vídeo carregado do histórico.",
-                "models_loaded" => "Modelos carregados do Ollama",
+                "models_loaded" => "Modelos carregados do provedor de IA ativo",
                 "status_need_transcript" => "Primeiro você precisa obter a transcrição do vídeo.",
                 "status_need_question" => "Escreva uma pergunta para a IA.",
                 "status_consulting_ai" => "Consultando a IA...",
-                "status_loading_models" => "Carregando modelos disponíveis do Ollama...",
+                "status_loading_models" => {
+                    "Carregando modelos disponíveis do provedor de IA ativo..."
+                }
                 "clipboard_ok" => "Texto final copiado para a área de transferência.",
                 "models_noun" => "modelos",
                 "summary" => "Resumo",
@@ -1059,6 +1228,53 @@ impl UiLanguage {
                 Self::En.text(key)
             }
             _ => key,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::UiLanguage;
+
+    /// Every key the AI provider block renders.
+    const PROVIDER_KEYS: [&str; 9] = [
+        "ai_provider",
+        "provider_desc",
+        "opencode_chat_url",
+        "opencode_chat_url_hint",
+        "opencode_models_url",
+        "opencode_models_url_hint",
+        "api_key",
+        "api_key_hint",
+        "api_key_stored_plaintext",
+    ];
+
+    #[test]
+    fn every_language_translates_the_provider_ui_keys() {
+        for language in UiLanguage::all() {
+            for key in PROVIDER_KEYS {
+                let text = language.text(key);
+                assert_ne!(text, key, "missing `{key}` for {}", language.code());
+                assert!(
+                    !text.trim().is_empty(),
+                    "blank `{key}` for {}",
+                    language.code()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn active_provider_strings_name_no_single_backend() {
+        for language in UiLanguage::all() {
+            for key in ["reload_models", "status_loading_models"] {
+                let text = language.text(key);
+                assert!(
+                    !text.contains("Ollama"),
+                    "`{key}` still hardcodes Ollama for {}: {text}",
+                    language.code()
+                );
+            }
         }
     }
 }

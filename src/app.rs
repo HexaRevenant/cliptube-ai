@@ -18,7 +18,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tracing::{error, info};
 
 use crate::{
-    ai::SummaryService,
+    ai::{AiProvider, SummaryService},
     db::{self, VideoEntry, open_db},
     proxy::ProxyManager,
     transcript::{TranscriptSegment, TranscriptService},
@@ -26,7 +26,10 @@ use crate::{
 };
 
 use self::{
-    actions::{load_persisted_settings, ollama_settings_from_endpoint},
+    actions::{
+        AiEnvDefaults, active_model_for, initial_model_options, load_persisted_settings,
+        ollama_settings_from_endpoint, resolve_ai_settings,
+    },
     assets::load_embedded_svg_color_image,
 };
 
@@ -45,10 +48,13 @@ struct AppState {
     background_db: Arc<Mutex<Option<rusqlite::Connection>>>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+/// Settings blob saved by eframe. The struct never derives `Debug` because it
+/// carries the OpenCode API key in plain text.
+#[derive(Clone, Default, Serialize, Deserialize)]
 struct PersistedUiSettings {
     ui_language: String,
     languages: String,
+    /// Ollama model; the OpenCode model lives in `opencode_model`.
     model_name: String,
     output_style_index: usize,
     ollama_host: String,
@@ -58,6 +64,17 @@ struct PersistedUiSettings {
     proxy_enabled: bool,
     #[serde(default)]
     proxy_url: String,
+    /// Empty means "not persisted yet" and lets the environment decide.
+    #[serde(default)]
+    ai_provider: String,
+    #[serde(default)]
+    opencode_chat_url: String,
+    #[serde(default)]
+    opencode_models_url: String,
+    #[serde(default)]
+    opencode_model: String,
+    #[serde(default)]
+    opencode_api_key: String,
 }
 
 #[derive(Clone)]
@@ -196,7 +213,13 @@ pub struct YoutubeNativeApp {
     url: String,
     languages: String,
     ui_language: UiLanguage,
+    ai_provider: AiProvider,
+    /// Ollama model, kept from the local provider's previous configuration.
     model_name: String,
+    opencode_model: String,
+    opencode_chat_url: String,
+    opencode_models_url: String,
+    opencode_api_key: String,
     model_options: Vec<String>,
     output_style_index: usize,
     busy: bool,
@@ -273,8 +296,11 @@ impl YoutubeNativeApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         install_multilingual_fonts(&cc.egui_ctx);
         let (tx, rx) = unbounded_channel();
-        let summary_service = Arc::new(SummaryService::from_env());
         let persisted = cc.storage.and_then(load_persisted_settings);
+        let ai_settings =
+            resolve_ai_settings(persisted.as_ref(), &AiEnvDefaults::from_process_env());
+        let summary_service = Arc::new(SummaryService::from_env());
+        let ollama_defaults = SummaryService::from_env_for(AiProvider::Ollama);
         let ui_language = persisted
             .as_ref()
             .and_then(|settings| UiLanguage::from_code(&settings.ui_language))
@@ -283,10 +309,14 @@ impl YoutubeNativeApp {
             .as_ref()
             .map(|settings| settings.model_name.clone())
             .filter(|name: &String| !name.trim().is_empty())
-            .unwrap_or_else(|| summary_service.model_name().to_string());
+            .unwrap_or_else(|| ollama_defaults.model_name().to_string());
         let (default_host, default_port, default_override) =
-            ollama_settings_from_endpoint(summary_service.endpoint());
-        let model_options = vec![default_model.clone()];
+            ollama_settings_from_endpoint(ollama_defaults.endpoint());
+        let model_options = initial_model_options(
+            ai_settings.provider,
+            &default_model,
+            &ai_settings.opencode_model,
+        );
 
         let db_conn = match open_db() {
             Ok(conn) => {
@@ -356,7 +386,12 @@ impl YoutubeNativeApp {
                 .filter(|value: &String| !value.trim().is_empty())
                 .unwrap_or_else(|| ui_language.prefers_transcript_languages().into()),
             ui_language,
+            ai_provider: ai_settings.provider,
             model_name: default_model,
+            opencode_model: ai_settings.opencode_model,
+            opencode_chat_url: ai_settings.opencode_chat_url,
+            opencode_models_url: ai_settings.opencode_models_url,
+            opencode_api_key: ai_settings.opencode_api_key,
             model_options,
             output_style_index: persisted
                 .as_ref()
@@ -459,6 +494,27 @@ impl YoutubeNativeApp {
         self.refresh_history_page();
         self.refresh_models();
         self
+    }
+
+    /// Model of the active provider: Ollama and OpenCode keep separate values,
+    /// so switching provider never rewrites the other provider's model.
+    fn active_model(&self) -> &str {
+        active_model_for(self.ai_provider, &self.model_name, &self.opencode_model)
+    }
+
+    fn active_model_mut(&mut self) -> &mut String {
+        match self.ai_provider {
+            AiProvider::Ollama => &mut self.model_name,
+            AiProvider::OpenCode => &mut self.opencode_model,
+        }
+    }
+
+    fn set_active_model(&mut self, model: impl Into<String>) {
+        let model = model.into();
+        match self.ai_provider {
+            AiProvider::Ollama => self.model_name = model,
+            AiProvider::OpenCode => self.opencode_model = model,
+        }
     }
 
     pub(super) fn copy_feedback_progress(&self) -> Option<f32> {

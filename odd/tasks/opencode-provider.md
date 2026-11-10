@@ -68,3 +68,10 @@ Respuestas del humano que fijan el alcance:
 - Token persistido en el blob de settings existente (no hay keyring en el crate); env como fallback.
 - Env vars nuevas: `AI_PROVIDER`, `OPENCODE_CHAT_URL`, `OPENCODE_MODELS_URL`, `OPENCODE_MODEL`, `OPENCODE_API_KEY`.
 - Sin cambios de esquema SQLite (ver S7).
+
+**L6** Corte de slices y commits:
+- `5c33106` `fix(clippy): replace single-element loop in api key extraction` — lint preexistente (`src/transcript_helpers.rs`), sin cambios de comportamiento; destraba el gate de CI en este toolchain.
+- `c63bb28` C1 = T1+T2+T3 (819 líneas autoradas: `src/ai.rs`, `src/ai/prompts.rs`, `src/config.rs`).
+- C2 = T4+T5+T6+T7 (estado, persistencia, UI, i18n, docs) va en un commit aparte.
+- Justificación del slice grande: C1 es una sola unidad de comportamiento (proveedor en la capa IA) con sus 24 tests; partirla dejaría código sin cobertura o tests sin comportamiento. C1 toca credenciales (Risk: item 2) y por eso se revisa solo.
+- La rama hereda 8 commits locales previos por delante de `origin/master`, ajenos a este feature.

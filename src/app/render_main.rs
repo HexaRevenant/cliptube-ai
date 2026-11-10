@@ -23,7 +23,8 @@ impl YoutubeNativeApp {
                         metric_chip(
                             ui,
                             format!(
-                                "Ollama · {} {}",
+                                "{} · {} {}",
+                                self.ai_provider.label(),
                                 self.model_options.len(),
                                 self.ui_language.text("models_noun")
                             ),
@@ -58,64 +59,136 @@ impl YoutubeNativeApp {
 
                     ui.add_space(LayoutSpace::MD);
                     ui.vertical(|ui| {
-                        field_label(
-                            ui,
-                            self.ui_language.text("ollama_connection"),
-                            self.ui_language,
-                        );
+                        field_label(ui, self.ui_language.text("ai_provider"), self.ui_language);
                         ui.colored_label(
                             BrandColors::MUTED,
-                            self.ui_language.text("connection_desc"),
+                            self.ui_language.text("provider_desc"),
                         );
                         ui.add_space(LayoutSpace::XS);
-                        ui.columns(2, |columns| {
-                            field_label(
-                                &mut columns[0],
-                                self.ui_language.text("ollama_host"),
-                                self.ui_language,
-                            );
-                            columns[0].add_enabled(
-                                !self.busy,
-                                egui::TextEdit::singleline(&mut self.ollama_host)
-                                    .desired_width(f32::INFINITY)
-                                    .hint_text("127.0.0.1"),
-                            );
-                            field_label(
-                                &mut columns[1],
-                                self.ui_language.text("ollama_port"),
-                                self.ui_language,
-                            );
-                            columns[1].add_enabled(
-                                !self.busy,
-                                egui::TextEdit::singleline(&mut self.ollama_port)
-                                    .desired_width(f32::INFINITY)
-                                    .hint_text("11434"),
-                            );
+                        let mut selected_provider = self.ai_provider;
+                        ui.add_enabled_ui(!self.busy, |ui| {
+                            egui::ComboBox::from_id_salt("ai_provider_selector")
+                                .width(ui.available_width())
+                                .selected_text(selected_provider.label())
+                                .show_ui(ui, |ui| {
+                                    for provider in AiProvider::ALL {
+                                        ui.selectable_value(
+                                            &mut selected_provider,
+                                            provider,
+                                            provider.label(),
+                                        );
+                                    }
+                                });
                         });
+                        if selected_provider != self.ai_provider {
+                            self.switch_ai_provider(selected_provider);
+                        }
 
                         ui.add_space(LayoutSpace::SM);
-                        field_label(
-                            ui,
-                            self.ui_language.text("endpoint_override"),
-                            self.ui_language,
-                        );
-                        ui.add_enabled(
-                            !self.busy,
-                            egui::TextEdit::singleline(&mut self.ollama_endpoint_override)
-                                .desired_width(f32::INFINITY)
-                                .hint_text(self.ui_language.text("endpoint_override_hint")),
-                        );
-                        ui.add_space(LayoutSpace::XS);
-                        if let Ok(effective_url) = self.effective_ollama_base_url() {
-                            metric_chip(
-                                ui,
-                                format!(
-                                    "{} · {}",
-                                    self.ui_language.text("effective_url"),
-                                    effective_url
-                                ),
-                                BrandColors::CYAN,
-                            );
+                        match self.ai_provider {
+                            AiProvider::Ollama => {
+                                ui.colored_label(
+                                    BrandColors::MUTED,
+                                    self.ui_language.text("connection_desc"),
+                                );
+                                ui.add_space(LayoutSpace::XS);
+                                ui.columns(2, |columns| {
+                                    field_label(
+                                        &mut columns[0],
+                                        self.ui_language.text("ollama_host"),
+                                        self.ui_language,
+                                    );
+                                    columns[0].add_enabled(
+                                        !self.busy,
+                                        egui::TextEdit::singleline(&mut self.ollama_host)
+                                            .desired_width(f32::INFINITY)
+                                            .hint_text("127.0.0.1"),
+                                    );
+                                    field_label(
+                                        &mut columns[1],
+                                        self.ui_language.text("ollama_port"),
+                                        self.ui_language,
+                                    );
+                                    columns[1].add_enabled(
+                                        !self.busy,
+                                        egui::TextEdit::singleline(&mut self.ollama_port)
+                                            .desired_width(f32::INFINITY)
+                                            .hint_text("11434"),
+                                    );
+                                });
+
+                                ui.add_space(LayoutSpace::SM);
+                                field_label(
+                                    ui,
+                                    self.ui_language.text("endpoint_override"),
+                                    self.ui_language,
+                                );
+                                ui.add_enabled(
+                                    !self.busy,
+                                    egui::TextEdit::singleline(&mut self.ollama_endpoint_override)
+                                        .desired_width(f32::INFINITY)
+                                        .hint_text(
+                                            self.ui_language.text("endpoint_override_hint"),
+                                        ),
+                                );
+                                ui.add_space(LayoutSpace::XS);
+                                if let Ok(effective_url) = self.effective_ollama_base_url() {
+                                    metric_chip(
+                                        ui,
+                                        format!(
+                                            "{} · {}",
+                                            self.ui_language.text("effective_url"),
+                                            effective_url
+                                        ),
+                                        BrandColors::CYAN,
+                                    );
+                                }
+                            }
+                            AiProvider::OpenCode => {
+                                field_label(
+                                    ui,
+                                    self.ui_language.text("opencode_chat_url"),
+                                    self.ui_language,
+                                );
+                                ui.add_enabled(
+                                    !self.busy,
+                                    egui::TextEdit::singleline(&mut self.opencode_chat_url)
+                                        .desired_width(f32::INFINITY)
+                                        .hint_text(
+                                            self.ui_language.text("opencode_chat_url_hint"),
+                                        ),
+                                );
+
+                                ui.add_space(LayoutSpace::SM);
+                                field_label(
+                                    ui,
+                                    self.ui_language.text("opencode_models_url"),
+                                    self.ui_language,
+                                );
+                                ui.add_enabled(
+                                    !self.busy,
+                                    egui::TextEdit::singleline(&mut self.opencode_models_url)
+                                        .desired_width(f32::INFINITY)
+                                        .hint_text(
+                                            self.ui_language.text("opencode_models_url_hint"),
+                                        ),
+                                );
+
+                                ui.add_space(LayoutSpace::SM);
+                                field_label(ui, self.ui_language.text("api_key"), self.ui_language);
+                                ui.add_enabled(
+                                    !self.busy,
+                                    egui::TextEdit::singleline(&mut self.opencode_api_key)
+                                        .password(true)
+                                        .desired_width(f32::INFINITY)
+                                        .hint_text(self.ui_language.text("api_key_hint")),
+                                );
+                                ui.add_space(LayoutSpace::XS);
+                                ui.colored_label(
+                                    BrandColors::MUTED,
+                                    self.ui_language.text("api_key_stored_plaintext"),
+                                );
+                            }
                         }
 
                         ui.add_space(LayoutSpace::MD);
@@ -133,14 +206,15 @@ impl YoutubeNativeApp {
 
                         ui.add_space(LayoutSpace::SM);
                         field_label(ui, self.ui_language.text("model"), self.ui_language);
+                        let mut selected_model = self.active_model().to_string();
                         ui.horizontal(|ui| {
                             egui::ComboBox::from_id_salt("model_selector")
                                 .width((ui.available_width() - 52.0).max(180.0))
-                                .selected_text(self.model_name.clone())
+                                .selected_text(selected_model.clone())
                                 .show_ui(ui, |ui| {
                                     for model in &self.model_options {
                                         ui.selectable_value(
-                                            &mut self.model_name,
+                                            &mut selected_model,
                                             model.clone(),
                                             model,
                                         );
@@ -156,12 +230,17 @@ impl YoutubeNativeApp {
                                 self.refresh_models();
                             }
                         });
+                        if selected_model != self.active_model() {
+                            self.set_active_model(selected_model);
+                        }
                         ui.add_space(LayoutSpace::XS);
+                        let custom_model_enabled = !self.busy;
+                        let custom_model_hint = self.ui_language.text("custom_model");
                         ui.add_enabled(
-                            !self.busy,
-                            egui::TextEdit::singleline(&mut self.model_name)
+                            custom_model_enabled,
+                            egui::TextEdit::singleline(self.active_model_mut())
                                 .desired_width(f32::INFINITY)
-                                .hint_text(self.ui_language.text("custom_model")),
+                                .hint_text(custom_model_hint),
                         );
 
                         ui.add_space(LayoutSpace::SM);
@@ -227,7 +306,7 @@ impl YoutubeNativeApp {
                     ui.horizontal_wrapped(|ui| {
                         if ui
                             .add_enabled(
-                                !self.busy && !self.model_name.trim().is_empty(),
+                                !self.busy && !self.active_model().trim().is_empty(),
                                 primary_button(if self.busy {
                                     self.ui_language.text("processing")
                                 } else {

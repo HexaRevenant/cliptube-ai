@@ -31,7 +31,7 @@
 - 💬 Build **ready-to-paste text**
 - 🧠 Chat with AI about the video
 - ✨ Improve the final text before sharing
-- 🎛 Select models directly from **Ollama**
+- 🎛 Select models from the active AI provider (**Ollama** or **OpenCode Go**)
 - 🔁 Retry pending/failed videos in bulk
 - 🧰 Reprocess summaries from stored transcripts
 - ⏱ Reprocess missing transcript timestamps
@@ -40,8 +40,8 @@
 ### 🧩 Main features
 
 - 🦀 Native desktop app in Rust
-- ⚡ Local **Ollama** integration
-- 🎯 Dynamic model selector loaded from Ollama
+- ⚡ Local **Ollama** integration and optional **OpenCode Go** (OpenAI-compatible) backend
+- 🎯 Dynamic model selector loaded from the active AI provider
 - 📌 Persistent right-side **AI chat** panel
 - 🛟 Dual transcript strategy: internal YouTube captions + `yt-dlp` fallback
 - 🔎 Full-text search indexes (FTS5) for videos and transcript segments
@@ -60,11 +60,27 @@
 
 ### 🔧 Environment variables
 
+- `AI_PROVIDER` → default AI provider at startup: `ollama` (default) or `opencode`
+- `OPENCODE_CHAT_URL` → OpenCode Go chat completions endpoint (default `https://opencode.ai/inference/go/openai/v1/chat/completions`)
+- `OPENCODE_MODELS_URL` → OpenCode Go models endpoint (default `https://opencode.ai/inference/go/v1/models`)
+- `OPENCODE_MODEL` → default OpenCode Go model
+- `OPENCODE_API_KEY` → OpenCode API key (fallback for the field in the UI)
 - `OLLAMA_MODEL` → default model
 - `OLLAMA_CHAT_URL` → Ollama chat endpoint
 - `MAX_TRANSCRIPT_CHARS_FOR_AI` → max chars sent to AI
 - `OLLAMA_CHUNK_SIZE` → chunk size for long transcripts
 - `OLLAMA_MAX_CHUNKS` → max number of chunks
+
+### 🤖 AI providers
+
+ClipTube AI ships two AI backends:
+
+- **Ollama** stays the default. It runs locally and keeps the same `OLLAMA_*` variables and endpoints.
+- **OpenCode Go** (OpenAI-compatible chat completions) is selected with `AI_PROVIDER=opencode` at startup or with the provider selector in the UI; the choice made in the UI is remembered in the app settings.
+- The API key can come from `OPENCODE_API_KEY` or from the masked field in the UI. The field is stored in plain text in the app's local settings file, so prefer the environment variable when that matters.
+- Models are discovered from the OpenCode Go gateway (`GET /v1/models`) and listed in the model selector.
+
+> ⚠️ The Go plan is meant for coding-agent traffic and the provider monitors abuse. Use it with your own account and your own judgement.
 
 ### 🛠 Run
 
@@ -164,7 +180,7 @@ This project is released under the **MIT License**. See [`LICENSE`](LICENSE).
 - 💬 Crear un **texto listo para copiar y pegar**
 - 🧠 Chatear con la IA sobre el video
 - ✨ Mejorar el texto final antes de compartirlo
-- 🎛 Elegir modelos directamente desde **Ollama**
+- 🎛 Elegir modelos desde el proveedor de IA activo (**Ollama** u **OpenCode Go**)
 - 🔁 Reintentar en lote los videos pendientes/fallidos
 - 🧰 Reprocesar resúmenes desde transcripts guardados
 - ⏱ Reprocesar tiempos faltantes de transcript
@@ -173,8 +189,8 @@ This project is released under the **MIT License**. See [`LICENSE`](LICENSE).
 ### 🧩 Características principales
 
 - 🦀 App nativa de escritorio en Rust
-- ⚡ Integración con **Ollama local**
-- 🎯 Selector dinámico de modelos cargado desde Ollama
+- ⚡ Integración con **Ollama local** y backend opcional **OpenCode Go** (compatible con OpenAI)
+- 🎯 Selector dinámico de modelos cargado desde el proveedor de IA activo
 - 📌 Panel lateral fijo de **chat IA**
 - 🛟 Estrategia dual de transcript: captions internas de YouTube + fallback `yt-dlp`
 - 🔎 Índices de búsqueda full-text (FTS5) para videos y segmentos
@@ -193,11 +209,27 @@ This project is released under the **MIT License**. See [`LICENSE`](LICENSE).
 
 ### 🔧 Variables de entorno
 
+- `AI_PROVIDER` → proveedor de IA por defecto al arrancar: `ollama` (predeterminado) u `opencode`
+- `OPENCODE_CHAT_URL` → endpoint de chat completions de OpenCode Go (por defecto `https://opencode.ai/inference/go/openai/v1/chat/completions`)
+- `OPENCODE_MODELS_URL` → endpoint de modelos de OpenCode Go (por defecto `https://opencode.ai/inference/go/v1/models`)
+- `OPENCODE_MODEL` → modelo por defecto de OpenCode Go
+- `OPENCODE_API_KEY` → API key de OpenCode (fallback del campo en la UI)
 - `OLLAMA_MODEL` → modelo por defecto
 - `OLLAMA_CHAT_URL` → endpoint de chat de Ollama
 - `MAX_TRANSCRIPT_CHARS_FOR_AI` → máximo de caracteres enviados a la IA
 - `OLLAMA_CHUNK_SIZE` → tamaño por bloque para transcripts largos
 - `OLLAMA_MAX_CHUNKS` → cantidad máxima de bloques
+
+### 🤖 Proveedores de IA
+
+ClipTube AI trae dos backends de IA:
+
+- **Ollama** sigue siendo el predeterminado. Corre local y mantiene las mismas variables `OLLAMA_*` y los mismos endpoints.
+- **OpenCode Go** (chat completions compatible con OpenAI) se elige con `AI_PROVIDER=opencode` al arrancar o con el selector de proveedor en la UI; la elección hecha en la UI se recuerda en la configuración de la app.
+- La API key puede venir de `OPENCODE_API_KEY` o del campo enmascarado de la UI. El campo se guarda en texto plano en el archivo de configuración local de la app, así que conviene la variable de entorno cuando eso importe.
+- Los modelos se descubren desde el gateway de OpenCode Go (`GET /v1/models`) y se listan en el selector de modelos.
+
+> ⚠️ El plan Go está pensado para tráfico de coding agents y el proveedor monitorea el abuso. Usalo con tu propia cuenta y tu propio criterio.
 
 ### 🛠 Ejecutar
 
@@ -296,7 +328,7 @@ Este proyecto se publica bajo la **Licencia MIT**. Revisa [`LICENSE`](LICENSE).
 - 💬 Criar um **texto pronto para copiar e colar**
 - 🧠 Conversar com a IA sobre o vídeo
 - ✨ Melhorar o texto final antes de compartilhar
-- 🎛 Escolher modelos diretamente do **Ollama**
+- 🎛 Escolher modelos do provedor de IA ativo (**Ollama** ou **OpenCode Go**)
 - 🔁 Repetir em lote vídeos pendentes/com falha
 - 🧰 Reprocessar resumos a partir de transcrições já salvas
 - ⏱ Reprocessar timestamps ausentes dos segmentos
@@ -305,8 +337,8 @@ Este proyecto se publica bajo la **Licencia MIT**. Revisa [`LICENSE`](LICENSE).
 ### 🧩 Principais recursos
 
 - 🦀 App desktop nativo em Rust
-- ⚡ Integração com **Ollama local**
-- 🎯 Seletor dinâmico de modelos carregado do Ollama
+- ⚡ Integração com **Ollama local** e backend opcional **OpenCode Go** (compatível com OpenAI)
+- 🎯 Seletor dinâmico de modelos carregado do provedor de IA ativo
 - 📌 Painel lateral fixo de **chat com IA**
 - 🛟 Estratégia dupla de transcript: captions internas do YouTube + fallback `yt-dlp`
 - 🔎 Índices full-text (FTS5) para vídeos e segmentos da transcrição
@@ -325,11 +357,27 @@ Este proyecto se publica bajo la **Licencia MIT**. Revisa [`LICENSE`](LICENSE).
 
 ### 🔧 Variáveis de ambiente
 
+- `AI_PROVIDER` → provedor de IA padrão na inicialização: `ollama` (padrão) ou `opencode`
+- `OPENCODE_CHAT_URL` → endpoint de chat completions do OpenCode Go (padrão `https://opencode.ai/inference/go/openai/v1/chat/completions`)
+- `OPENCODE_MODELS_URL` → endpoint de modelos do OpenCode Go (padrão `https://opencode.ai/inference/go/v1/models`)
+- `OPENCODE_MODEL` → modelo padrão do OpenCode Go
+- `OPENCODE_API_KEY` → API key do OpenCode (fallback do campo na UI)
 - `OLLAMA_MODEL` → modelo padrão
 - `OLLAMA_CHAT_URL` → endpoint de chat do Ollama
 - `MAX_TRANSCRIPT_CHARS_FOR_AI` → máximo de caracteres enviados para a IA
 - `OLLAMA_CHUNK_SIZE` → tamanho por bloco para transcrições longas
 - `OLLAMA_MAX_CHUNKS` → número máximo de blocos
+
+### 🤖 Provedores de IA
+
+O ClipTube AI traz dois backends de IA:
+
+- **Ollama** continua sendo o padrão. Roda local e mantém as mesmas variáveis `OLLAMA_*` e os mesmos endpoints.
+- **OpenCode Go** (chat completions compatível com OpenAI) é escolhido com `AI_PROVIDER=opencode` na inicialização ou com o seletor de provedor na UI; a escolha feita na UI é lembrada nas configurações do app.
+- A API key pode vir de `OPENCODE_API_KEY` ou do campo mascarado da UI. O campo fica em texto plano no arquivo de configuração local do app, então prefira a variável de ambiente quando isso importar.
+- Os modelos são descobertos no gateway do OpenCode Go (`GET /v1/models`) e listados no seletor de modelos.
+
+> ⚠️ O plano Go é pensado para tráfego de coding agents e o provedor monitora abuso. Use com sua própria conta e seu próprio critério.
 
 ### 🛠 Executar
 

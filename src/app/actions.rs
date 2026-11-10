@@ -1,7 +1,9 @@
 use arboard::Clipboard;
 
 use super::*;
-use crate::ai::{self, SummaryService};
+use crate::ai::{
+    self, AiProvider, OPENCODE_DEFAULT_CHAT_URL, OPENCODE_DEFAULT_MODELS_URL, SummaryService,
+};
 use crate::db::{self, VideoEntry};
 use crate::history;
 use crate::share_link::ShareLinkService;
@@ -204,54 +206,54 @@ impl YoutubeNativeApp {
     }
 
     pub(super) fn effective_ollama_base_url(&self) -> Result<String, String> {
-        if !self.ollama_endpoint_override.trim().is_empty() {
-            let override_url = self.ollama_endpoint_override.trim().trim_end_matches('/');
-            return if override_url.starts_with("http://") || override_url.starts_with("https://") {
-                Ok(override_url.to_string())
-            } else {
-                Err(self
-                    .ui_language
-                    .text("status_invalid_connection")
-                    .to_string())
-            };
-        }
-
-        let host = self.ollama_host.trim();
-        if host.is_empty() {
-            return Err(self
-                .ui_language
-                .text("status_invalid_connection")
-                .to_string());
-        }
-
-        let port = self.ollama_port.trim().parse::<u16>().map_err(|_| {
-            self.ui_language
-                .text("status_invalid_connection")
-                .to_string()
-        })?;
-        let scheme = if host.starts_with("http://") || host.starts_with("https://") {
-            ""
-        } else {
-            "http://"
-        };
-
-        Ok(format!("{scheme}{host}:{port}"))
+        ollama_base_url(
+            &self.ollama_host,
+            &self.ollama_port,
+            &self.ollama_endpoint_override,
+            self.ui_language.text("status_invalid_connection"),
+        )
     }
 
-    fn effective_ollama_chat_url(&self) -> Result<String, String> {
-        Ok(format!(
-            "{}/api/chat",
-            self.effective_ollama_base_url()?.trim_end_matches('/')
-        ))
+    /// Plain values the service mapping needs, borrowed from the app state.
+    fn ai_service_input(&self) -> AiServiceInput<'_> {
+        AiServiceInput {
+            provider: self.ai_provider,
+            ollama_host: &self.ollama_host,
+            ollama_port: &self.ollama_port,
+            ollama_endpoint_override: &self.ollama_endpoint_override,
+            opencode_chat_url: &self.opencode_chat_url,
+            opencode_models_url: &self.opencode_models_url,
+            opencode_api_key: &self.opencode_api_key,
+            active_model: self.active_model(),
+            invalid_connection_message: self.ui_language.text("status_invalid_connection"),
+        }
     }
 
     fn summary_service_for_current_settings(&self) -> Result<SummaryService, String> {
-        let endpoint = self.effective_ollama_chat_url()?;
-        Ok(self
-            .state
-            .summary_service
-            .with_endpoint(endpoint)
-            .with_model(self.model_name.trim().to_string()))
+        summary_service_for_settings(&self.state.summary_service, &self.ai_service_input())
+    }
+
+    /// Endpoint shown next to the model count for the active provider.
+    fn provider_endpoint_label(&self) -> String {
+        match self.ai_provider {
+            AiProvider::Ollama => self.effective_ollama_base_url().unwrap_or_default(),
+            AiProvider::OpenCode => {
+                non_empty_or(&self.opencode_models_url, OPENCODE_DEFAULT_MODELS_URL)
+            }
+        }
+    }
+
+    /// Switch backend, drop the previous provider's models and reload the new
+    /// provider's list. Any analysis already running keeps its own service.
+    pub(super) fn switch_ai_provider(&mut self, provider: AiProvider) {
+        if self.ai_provider == provider {
+            return;
+        }
+        self.ai_provider = provider;
+        self.model_options =
+            initial_model_options(provider, &self.model_name, &self.opencode_model);
+        info!("ai provider switched: provider={}", provider.as_str());
+        self.refresh_models();
     }
 
     pub(super) fn proxy_active(&self) -> bool {
@@ -299,6 +301,11 @@ impl YoutubeNativeApp {
             ollama_endpoint_override: self.ollama_endpoint_override.clone(),
             proxy_enabled: self.proxy_enabled,
             proxy_url: self.proxy_url.clone(),
+            ai_provider: self.ai_provider.as_str().to_string(),
+            opencode_chat_url: self.opencode_chat_url.clone(),
+            opencode_models_url: self.opencode_models_url.clone(),
+            opencode_model: self.opencode_model.clone(),
+            opencode_api_key: self.opencode_api_key.clone(),
         }
     }
 
@@ -357,8 +364,12 @@ impl YoutubeNativeApp {
         self.busy = true;
         self.status_text = self.ui_language.text("status_fetching").into();
         info!(
-            "start_analysis queued: url={} languages={} output_style_index={} model={}",
-            url, self.languages, self.output_style_index, self.model_name
+            "start_analysis queued: url={} languages={} output_style_index={} provider={} model={}",
+            url,
+            self.languages,
+            self.output_style_index,
+            self.ai_provider.as_str(),
+            self.active_model()
         );
 
         let state = self.state.clone();
@@ -371,9 +382,10 @@ impl YoutubeNativeApp {
             Ok(service) => service,
             Err(error) => {
                 warn!(
-                    "Configuración Ollama inválida para análisis. Usando fallback de servicio por defecto: {error}"
+                    "Configuración de IA inválida para análisis. Usando fallback de servicio por defecto: {error}"
                 );
-                self.status_text = format!("{error} · usando configuración por defecto de Ollama");
+                self.status_text =
+                    format!("{error} · usando la configuración por defecto del proveedor de IA");
                 (*self.state.summary_service).clone()
             }
         };
@@ -476,19 +488,22 @@ impl YoutubeNativeApp {
                 BackgroundMessage::ModelsLoaded(models) => {
                     info!("models loaded: count={}", models.len());
                     if !models.is_empty() {
+                        let active_model = self.active_model().trim().to_string();
                         self.model_options = models;
-                        if !self
-                            .model_options
-                            .iter()
-                            .any(|model| model == &self.model_name)
+                        if !active_model.is_empty()
+                            && !self
+                                .model_options
+                                .iter()
+                                .any(|model| model == &active_model)
                         {
-                            self.model_options.insert(0, self.model_name.clone());
+                            self.model_options.insert(0, active_model);
                         }
                         self.status_text = format!(
-                            "Ollama · {} {} · {}",
+                            "{} · {} {} · {}",
+                            self.ai_provider.label(),
                             self.model_options.len(),
                             self.ui_language.text("models_noun"),
-                            self.effective_ollama_base_url().unwrap_or_default()
+                            self.provider_endpoint_label()
                         );
                     }
                 }
@@ -822,11 +837,21 @@ impl YoutubeNativeApp {
                 return;
             }
         };
+        info!(
+            "models refresh: provider={} models_url={} api_token={}",
+            summary_service.provider().as_str(),
+            summary_service.models_url(),
+            if summary_service.has_api_token() {
+                "set"
+            } else {
+                "unset"
+            }
+        );
         self.busy = true;
         self.status_text = format!(
             "{} {}",
             self.ui_language.text("status_loading_models"),
-            self.effective_ollama_base_url().unwrap_or_default()
+            self.provider_endpoint_label()
         );
 
         self.runtime.spawn(async move {
@@ -848,7 +873,7 @@ impl YoutubeNativeApp {
             Ok(service) => service,
             Err(error) => {
                 warn!(
-                    "Configuración Ollama inválida para chat. Usando fallback de servicio por defecto: {error}"
+                    "Configuración de IA inválida para chat. Usando fallback de servicio por defecto: {error}"
                 );
                 (*self.state.summary_service).clone()
             }
@@ -965,7 +990,7 @@ impl YoutubeNativeApp {
             self.output_style_index = style_index;
         }
         if !entry.model_name.is_empty() {
-            self.model_name = entry.model_name.clone();
+            self.set_active_model(entry.model_name.clone());
         }
         if !entry.language_label.is_empty() {
             // Stored video_meta already contains language info
@@ -1474,7 +1499,7 @@ impl YoutubeNativeApp {
             Ok(service) => service,
             Err(error) => {
                 warn!(
-                    "Configuración Ollama inválida para reproceso de resúmenes. Usando fallback de servicio por defecto: {error}"
+                    "Configuración de IA inválida para reproceso de resúmenes. Usando fallback de servicio por defecto: {error}"
                 );
                 (*self.state.summary_service).clone()
             }
@@ -1582,7 +1607,7 @@ impl YoutubeNativeApp {
             Ok(service) => service,
             Err(error) => {
                 warn!(
-                    "Configuración Ollama inválida para auto-proceso. Usando fallback de servicio por defecto: {error}"
+                    "Configuración de IA inválida para auto-proceso. Usando fallback de servicio por defecto: {error}"
                 );
                 (*self.state.summary_service).clone()
             }
@@ -1956,6 +1981,205 @@ pub(super) fn validate_history_import_path(path: &str) -> Result<(), String> {
     }
 }
 
+/// First value that is non-blank after trimming, in priority order.
+fn first_non_empty<'a>(values: impl IntoIterator<Item = Option<&'a str>>) -> Option<&'a str> {
+    values
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|value| !value.is_empty())
+}
+
+fn non_empty_or(value: &str, fallback: &str) -> String {
+    first_non_empty([Some(value)])
+        .unwrap_or(fallback)
+        .to_string()
+}
+
+/// Environment defaults for the AI providers, injected so the resolution stays
+/// testable without mutating the process environment.
+#[derive(Default)]
+pub(super) struct AiEnvDefaults {
+    pub provider: Option<String>,
+    pub opencode_chat_url: Option<String>,
+    pub opencode_models_url: Option<String>,
+    pub opencode_model: Option<String>,
+    pub opencode_api_key: Option<String>,
+}
+
+impl AiEnvDefaults {
+    pub(super) fn from_process_env() -> Self {
+        Self {
+            provider: std::env::var("AI_PROVIDER").ok(),
+            opencode_chat_url: std::env::var("OPENCODE_CHAT_URL").ok(),
+            opencode_models_url: std::env::var("OPENCODE_MODELS_URL").ok(),
+            opencode_model: std::env::var("OPENCODE_MODEL").ok(),
+            opencode_api_key: std::env::var("OPENCODE_API_KEY").ok(),
+        }
+    }
+}
+
+/// AI settings resolved at startup: persisted value, then environment, then the
+/// built-in default. No `Debug` on purpose: it carries the API key.
+#[derive(PartialEq, Eq)]
+pub(super) struct ResolvedAiSettings {
+    pub provider: AiProvider,
+    pub opencode_chat_url: String,
+    pub opencode_models_url: String,
+    pub opencode_model: String,
+    pub opencode_api_key: String,
+}
+
+pub(super) fn resolve_ai_settings(
+    persisted: Option<&PersistedUiSettings>,
+    env: &AiEnvDefaults,
+) -> ResolvedAiSettings {
+    let provider = persisted
+        .and_then(|settings| AiProvider::from_str(&settings.ai_provider))
+        .or_else(|| env.provider.as_deref().and_then(AiProvider::from_str))
+        .unwrap_or_default();
+
+    ResolvedAiSettings {
+        provider,
+        opencode_chat_url: first_non_empty([
+            persisted.map(|settings| settings.opencode_chat_url.as_str()),
+            env.opencode_chat_url.as_deref(),
+        ])
+        .unwrap_or(OPENCODE_DEFAULT_CHAT_URL)
+        .to_string(),
+        opencode_models_url: first_non_empty([
+            persisted.map(|settings| settings.opencode_models_url.as_str()),
+            env.opencode_models_url.as_deref(),
+        ])
+        .unwrap_or(OPENCODE_DEFAULT_MODELS_URL)
+        .to_string(),
+        opencode_model: first_non_empty([
+            persisted.map(|settings| settings.opencode_model.as_str()),
+            env.opencode_model.as_deref(),
+        ])
+        .unwrap_or_default()
+        .to_string(),
+        opencode_api_key: first_non_empty([
+            persisted.map(|settings| settings.opencode_api_key.as_str()),
+            env.opencode_api_key.as_deref(),
+        ])
+        .unwrap_or_default()
+        .to_string(),
+    }
+}
+
+/// The model of the selected provider.
+pub(super) fn active_model_for<'a>(
+    provider: AiProvider,
+    ollama_model: &'a str,
+    opencode_model: &'a str,
+) -> &'a str {
+    match provider {
+        AiProvider::Ollama => ollama_model,
+        AiProvider::OpenCode => opencode_model,
+    }
+}
+
+/// Seed list for a provider: only its own model, never the other provider's
+/// models, so a provider switch cannot leave stale options behind.
+pub(super) fn initial_model_options(
+    provider: AiProvider,
+    ollama_model: &str,
+    opencode_model: &str,
+) -> Vec<String> {
+    let active = active_model_for(provider, ollama_model, opencode_model)
+        .trim()
+        .to_string();
+    if active.is_empty() {
+        Vec::new()
+    } else {
+        vec![active]
+    }
+}
+
+/// Resolve the Ollama base URL from the plain UI values.
+pub(super) fn ollama_base_url(
+    host: &str,
+    port: &str,
+    endpoint_override: &str,
+    invalid_message: &str,
+) -> Result<String, String> {
+    if !endpoint_override.trim().is_empty() {
+        let override_url = endpoint_override.trim().trim_end_matches('/');
+        return if override_url.starts_with("http://") || override_url.starts_with("https://") {
+            Ok(override_url.to_string())
+        } else {
+            Err(invalid_message.to_string())
+        };
+    }
+
+    let host = host.trim();
+    if host.is_empty() {
+        return Err(invalid_message.to_string());
+    }
+
+    let port = port
+        .trim()
+        .parse::<u16>()
+        .map_err(|_| invalid_message.to_string())?;
+    let scheme = if host.starts_with("http://") || host.starts_with("https://") {
+        ""
+    } else {
+        "http://"
+    };
+
+    Ok(format!("{scheme}{host}:{port}"))
+}
+
+/// Plain values needed to build the active provider's `SummaryService`.
+/// No `Debug` on purpose: it borrows the API key.
+#[derive(PartialEq, Eq)]
+pub(super) struct AiServiceInput<'a> {
+    pub provider: AiProvider,
+    pub ollama_host: &'a str,
+    pub ollama_port: &'a str,
+    pub ollama_endpoint_override: &'a str,
+    pub opencode_chat_url: &'a str,
+    pub opencode_models_url: &'a str,
+    pub opencode_api_key: &'a str,
+    pub active_model: &'a str,
+    pub invalid_connection_message: &'a str,
+}
+
+/// Map plain settings to the service of the selected provider. Ollama keeps the
+/// previous host/port/override derivation; OpenCode builds a gateway client with
+/// the persisted URLs, model and API key.
+pub(super) fn summary_service_for_settings(
+    base: &SummaryService,
+    input: &AiServiceInput<'_>,
+) -> Result<SummaryService, String> {
+    match input.provider {
+        AiProvider::Ollama => {
+            let base_url = ollama_base_url(
+                input.ollama_host,
+                input.ollama_port,
+                input.ollama_endpoint_override,
+                input.invalid_connection_message,
+            )?;
+            Ok(base
+                .with_provider(AiProvider::Ollama)
+                .with_endpoint(format!("{}/api/chat", base_url.trim_end_matches('/')))
+                .with_model(input.active_model.trim().to_string()))
+        }
+        AiProvider::OpenCode => Ok(SummaryService::from_env_for(AiProvider::OpenCode)
+            .with_endpoint(non_empty_or(
+                input.opencode_chat_url,
+                OPENCODE_DEFAULT_CHAT_URL,
+            ))
+            .with_models_url(non_empty_or(
+                input.opencode_models_url,
+                OPENCODE_DEFAULT_MODELS_URL,
+            ))
+            .with_model(input.active_model.trim().to_string())
+            .with_api_token(input.opencode_api_key.trim().to_string())),
+    }
+}
+
 pub(super) fn ollama_settings_from_endpoint(endpoint: &str) -> (String, String, String) {
     let trimmed = endpoint.trim();
     let without_suffix = trimmed.trim_end_matches("/api/chat").trim_end_matches('/');
@@ -2003,7 +2227,276 @@ pub(super) fn save_persisted_settings(
 
 #[cfg(test)]
 mod tests {
-    use super::{ollama_settings_from_endpoint, validate_history_import_path};
+    use super::{
+        AiEnvDefaults, AiServiceInput, active_model_for, initial_model_options, ollama_base_url,
+        ollama_settings_from_endpoint, resolve_ai_settings, summary_service_for_settings,
+        validate_history_import_path,
+    };
+    use crate::ai::{
+        AiProvider, OPENCODE_DEFAULT_CHAT_URL, OPENCODE_DEFAULT_MODELS_URL, SummaryService,
+    };
+
+    /// Blob written by the previous version, without any AI provider field.
+    const LEGACY_SETTINGS_JSON: &str = r#"{
+        "ui_language": "en",
+        "languages": "en,es",
+        "model_name": "llama3.1",
+        "output_style_index": 2,
+        "ollama_host": "127.0.0.1",
+        "ollama_port": "11434",
+        "ollama_endpoint_override": ""
+    }"#;
+
+    const PERSISTED_AI_SETTINGS_JSON: &str = r#"{
+        "ui_language": "en",
+        "languages": "en,es",
+        "model_name": "llama3.1",
+        "output_style_index": 0,
+        "ollama_host": "127.0.0.1",
+        "ollama_port": "11434",
+        "ollama_endpoint_override": "",
+        "ai_provider": "opencode",
+        "opencode_chat_url": "https://persisted.test/chat",
+        "opencode_models_url": "https://persisted.test/models",
+        "opencode_model": "persisted-model",
+        "opencode_api_key": "oc_sk_persisted"
+    }"#;
+
+    fn persisted(json: &str) -> super::PersistedUiSettings {
+        serde_json::from_str(json).expect("persisted settings fixture must be valid JSON")
+    }
+
+    fn env_defaults() -> AiEnvDefaults {
+        AiEnvDefaults {
+            provider: Some("opencode".to_string()),
+            opencode_chat_url: Some("https://env.test/chat".to_string()),
+            opencode_models_url: Some("https://env.test/models".to_string()),
+            opencode_model: Some("env-model".to_string()),
+            opencode_api_key: Some("oc_sk_env".to_string()),
+        }
+    }
+
+    fn ollama_input<'a>(
+        host: &'a str,
+        port: &'a str,
+        endpoint_override: &'a str,
+    ) -> AiServiceInput<'a> {
+        AiServiceInput {
+            provider: AiProvider::Ollama,
+            ollama_host: host,
+            ollama_port: port,
+            ollama_endpoint_override: endpoint_override,
+            opencode_chat_url: "",
+            opencode_models_url: "",
+            opencode_api_key: "oc_sk_ignored",
+            active_model: "llama3.1",
+            invalid_connection_message: "invalid-connection",
+        }
+    }
+
+    fn opencode_input<'a>(api_key: &'a str) -> AiServiceInput<'a> {
+        AiServiceInput {
+            provider: AiProvider::OpenCode,
+            ollama_host: "127.0.0.1",
+            ollama_port: "11434",
+            ollama_endpoint_override: "",
+            opencode_chat_url: "https://gateway.test/openai/v1/chat/completions",
+            opencode_models_url: "https://gateway.test/v1/models",
+            opencode_api_key: api_key,
+            active_model: "opencode/gpt-5",
+            invalid_connection_message: "invalid-connection",
+        }
+    }
+
+    #[test]
+    fn legacy_persisted_settings_without_ai_fields_still_deserialize() {
+        let settings = persisted(LEGACY_SETTINGS_JSON);
+        assert_eq!(settings.model_name, "llama3.1");
+        assert_eq!(settings.output_style_index, 2);
+        assert_eq!(settings.ai_provider, "");
+        assert_eq!(settings.opencode_chat_url, "");
+        assert_eq!(settings.opencode_models_url, "");
+        assert_eq!(settings.opencode_model, "");
+        assert_eq!(settings.opencode_api_key, "");
+    }
+
+    #[test]
+    fn ai_settings_default_to_ollama_and_gateway_defaults() {
+        let resolved = resolve_ai_settings(None, &AiEnvDefaults::default());
+        assert_eq!(resolved.provider, AiProvider::Ollama);
+        assert_eq!(resolved.opencode_chat_url, OPENCODE_DEFAULT_CHAT_URL);
+        assert_eq!(resolved.opencode_models_url, OPENCODE_DEFAULT_MODELS_URL);
+        assert_eq!(resolved.opencode_model, "");
+        assert_eq!(resolved.opencode_api_key, "");
+    }
+
+    #[test]
+    fn ai_settings_fall_back_to_environment() {
+        let resolved = resolve_ai_settings(None, &env_defaults());
+        assert_eq!(resolved.provider, AiProvider::OpenCode);
+        assert_eq!(resolved.opencode_chat_url, "https://env.test/chat");
+        assert_eq!(resolved.opencode_models_url, "https://env.test/models");
+        assert_eq!(resolved.opencode_model, "env-model");
+        assert_eq!(resolved.opencode_api_key, "oc_sk_env");
+    }
+
+    #[test]
+    fn ai_settings_prefer_persisted_values_over_environment() {
+        let settings = persisted(PERSISTED_AI_SETTINGS_JSON);
+        let resolved = resolve_ai_settings(Some(&settings), &env_defaults());
+        assert_eq!(resolved.provider, AiProvider::OpenCode);
+        assert_eq!(resolved.opencode_chat_url, "https://persisted.test/chat");
+        assert_eq!(
+            resolved.opencode_models_url,
+            "https://persisted.test/models"
+        );
+        assert_eq!(resolved.opencode_model, "persisted-model");
+        assert_eq!(resolved.opencode_api_key, "oc_sk_persisted");
+    }
+
+    #[test]
+    fn ai_settings_use_environment_for_empty_persisted_values() {
+        let settings = persisted(LEGACY_SETTINGS_JSON);
+        let resolved = resolve_ai_settings(Some(&settings), &env_defaults());
+        assert_eq!(resolved.provider, AiProvider::OpenCode);
+        assert_eq!(resolved.opencode_chat_url, "https://env.test/chat");
+        assert_eq!(resolved.opencode_models_url, "https://env.test/models");
+        assert_eq!(resolved.opencode_model, "env-model");
+        assert_eq!(resolved.opencode_api_key, "oc_sk_env");
+    }
+
+    #[test]
+    fn ai_settings_ignore_unknown_persisted_provider() {
+        let mut settings = persisted(LEGACY_SETTINGS_JSON);
+        settings.ai_provider = "gpt-5".to_string();
+
+        let from_env = resolve_ai_settings(Some(&settings), &env_defaults());
+        assert_eq!(from_env.provider, AiProvider::OpenCode);
+
+        let without_env = resolve_ai_settings(Some(&settings), &AiEnvDefaults::default());
+        assert_eq!(without_env.provider, AiProvider::Ollama);
+    }
+
+    #[test]
+    fn opencode_settings_map_to_an_opencode_service() {
+        let base = SummaryService::from_env_for(AiProvider::Ollama);
+        let service =
+            summary_service_for_settings(&base, &opencode_input("oc_sk_test")).expect("valid");
+
+        assert_eq!(service.provider(), AiProvider::OpenCode);
+        assert_eq!(
+            service.endpoint(),
+            "https://gateway.test/openai/v1/chat/completions"
+        );
+        assert_eq!(service.models_url(), "https://gateway.test/v1/models");
+        assert_eq!(service.model_name(), "opencode/gpt-5");
+        assert!(service.has_api_token());
+    }
+
+    #[test]
+    fn opencode_settings_with_blank_api_key_clear_the_token() {
+        let base = SummaryService::from_env_for(AiProvider::Ollama);
+        let service = summary_service_for_settings(&base, &opencode_input("   ")).expect("valid");
+
+        assert!(!service.has_api_token());
+    }
+
+    #[test]
+    fn opencode_settings_with_blank_urls_use_the_gateway_defaults() {
+        let base = SummaryService::from_env_for(AiProvider::Ollama);
+        let input = AiServiceInput {
+            opencode_chat_url: "  ",
+            opencode_models_url: "",
+            ..opencode_input("oc_sk_test")
+        };
+        let service = summary_service_for_settings(&base, &input).expect("valid");
+
+        assert_eq!(service.endpoint(), OPENCODE_DEFAULT_CHAT_URL);
+        assert_eq!(service.models_url(), OPENCODE_DEFAULT_MODELS_URL);
+    }
+
+    #[test]
+    fn ollama_settings_keep_host_port_derivation() {
+        let base = SummaryService::from_env_for(AiProvider::OpenCode);
+        let service = summary_service_for_settings(&base, &ollama_input("gpu-box", "11434", ""))
+            .expect("valid");
+
+        assert_eq!(service.provider(), AiProvider::Ollama);
+        assert_eq!(service.endpoint(), "http://gpu-box:11434/api/chat");
+        assert_eq!(service.models_url(), "http://gpu-box:11434/api/tags");
+        assert_eq!(service.model_name(), "llama3.1");
+    }
+
+    #[test]
+    fn ollama_settings_use_the_endpoint_override() {
+        let base = SummaryService::from_env_for(AiProvider::OpenCode);
+        let service = summary_service_for_settings(
+            &base,
+            &ollama_input("ignored", "9999", "http://host:11434/ollama"),
+        )
+        .expect("valid");
+
+        assert_eq!(service.endpoint(), "http://host:11434/ollama/api/chat");
+        assert_eq!(service.models_url(), "http://host:11434/ollama/api/tags");
+    }
+
+    #[test]
+    fn ollama_settings_reject_an_invalid_port() {
+        let base = SummaryService::from_env_for(AiProvider::Ollama);
+        let error = summary_service_for_settings(&base, &ollama_input("host", "nope", ""))
+            .expect_err("invalid port must fail");
+
+        assert_eq!(error, "invalid-connection");
+    }
+
+    #[test]
+    fn ollama_base_url_preserves_the_previous_derivation() {
+        assert_eq!(
+            ollama_base_url("127.0.0.1", "11434", "", "invalid").unwrap(),
+            "http://127.0.0.1:11434"
+        );
+        assert_eq!(
+            ollama_base_url("https://host", "11434", "", "invalid").unwrap(),
+            "https://host:11434"
+        );
+        assert_eq!(
+            ollama_base_url("host", "11434", "http://other:1234/ollama/", "invalid").unwrap(),
+            "http://other:1234/ollama"
+        );
+        assert_eq!(
+            ollama_base_url("", "11434", "", "invalid").unwrap_err(),
+            "invalid"
+        );
+        assert_eq!(
+            ollama_base_url("host", "11434", "ftp://other", "invalid").unwrap_err(),
+            "invalid"
+        );
+    }
+
+    #[test]
+    fn active_model_follows_the_selected_provider() {
+        assert_eq!(
+            active_model_for(AiProvider::Ollama, "llama3.1", "gpt-x"),
+            "llama3.1"
+        );
+        assert_eq!(
+            active_model_for(AiProvider::OpenCode, "llama3.1", "gpt-x"),
+            "gpt-x"
+        );
+    }
+
+    #[test]
+    fn provider_switch_rebuilds_the_model_list() {
+        assert_eq!(
+            initial_model_options(AiProvider::Ollama, "llama3.1", "gpt-x"),
+            vec!["llama3.1".to_string()]
+        );
+        assert_eq!(
+            initial_model_options(AiProvider::OpenCode, "llama3.1", "gpt-x"),
+            vec!["gpt-x".to_string()]
+        );
+        assert!(initial_model_options(AiProvider::OpenCode, "llama3.1", "   ").is_empty());
+    }
 
     #[test]
     fn validate_history_import_path_rejects_empty() {

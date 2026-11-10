@@ -102,3 +102,11 @@ Respuestas del humano que fijan el alcance:
 - Slice 3 (`2401f47`, app/UI/i18n/docs): refuter marcó `R3-ENV-PERSIST` (CRITICAL, real): el autosave copiaba a disco el proveedor/URLs/modelo/key resueltos del entorno. Primera corrección rechazada por el validador (borraba valores ya persistidos por el usuario); versión final en `8579411` con `PersistedAiFields` + dos tests. La lineage quedó `escalated` y el proveedor pide un `review recover` auditado hacia `review-369bb62d797f8d78` antes de re-revisar el candidato corregido.
 - Pendiente de review: `361c1df` (fallback al proveedor elegido), `a6158dc` (guardas), `cd16654` (docs).
 - Checks al cerrar este tramo: 83 tests verdes, `clippy -D warnings` y `fmt --check` limpios.
+
+**L11** Cierre de la cadena de review:
+- La lineage escalada del slice 3 fue reemplazada por una lineage fresca (`review-817012df8a8cab0d`) sobre la base aprobada del slice 1: 9 paths, 2660 líneas, 3 lentes (risk, resilience, reliability).
+- El refuter marcó `R3-001` (CRITICAL, real): cargar un video del historial hacía `set_active_model(entry.model_name)`, y como la fila no guarda con qué proveedor se generó, abrir un video hecho con OpenCode pisaba el modelo de Ollama (y al revés). Corregido en `68b90ba`: el modelo guardado queda como procedencia para el encabezado del resultado, no como configuración. Validador: aprobado.
+- **Aprobado y burn** (`review-817012df8a8cab0d`). Advisories informativos, no bloqueantes: `R1-001` (`src/app/actions.rs:2271-2281`), `R3-002` (`src/ai.rs:1234-1241`), `R4-001` (`src/ai.rs:549`), `R4-002` (`src/ai.rs:806-814`), `R4-003` (`src/ai.rs:700-704`). Quedan como trabajo posterior, no reabren este candidato.
+- Hallazgos totales de la cadena: 3 reales corregidos (SOCKS5/HTTPS, autosave congelando el entorno, historial pisando el modelo), 1 falso (BLOCKER de `Duration`), 12 advisories informativos.
+- Checks finales: `fmt --check` ok, `clippy -D warnings` ok, `cargo test --all-targets --all-features` 84 passed / 0 failed, `cargo build --release` ok. Punta de rama: `68b90ba`.
+- Pendiente y no verificado: comportamiento contra el gateway real de OpenCode Go (sin key ni red en este entorno).

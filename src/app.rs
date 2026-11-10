@@ -27,8 +27,9 @@ use crate::{
 
 use self::{
     actions::{
-        AiEnvDefaults, active_model_for, initial_model_options, load_persisted_settings,
-        ollama_settings_from_endpoint, resolve_ai_settings,
+        AiEnvDefaults, PersistedAiFields, ResolvedAiSettings, active_model_for,
+        initial_model_options, load_persisted_settings, ollama_settings_from_endpoint,
+        resolve_ai_settings,
     },
     assets::load_embedded_svg_color_image,
 };
@@ -220,6 +221,13 @@ pub struct YoutubeNativeApp {
     opencode_chat_url: String,
     opencode_models_url: String,
     opencode_api_key: String,
+    /// What startup resolved (persisted, environment or default). Persistence
+    /// only writes AI values that differ from this baseline, so environment
+    /// configuration is never frozen into the settings file.
+    ai_baseline: ResolvedAiSettings,
+    /// The AI fields the settings blob already held, so an autosave that does not
+    /// touch them keeps the user's previously persisted values.
+    ai_persisted: PersistedAiFields,
     model_options: Vec<String>,
     output_style_index: usize,
     busy: bool,
@@ -386,6 +394,8 @@ impl YoutubeNativeApp {
                 .filter(|value: &String| !value.trim().is_empty())
                 .unwrap_or_else(|| ui_language.prefers_transcript_languages().into()),
             ui_language,
+            ai_baseline: ai_settings.clone(),
+            ai_persisted: PersistedAiFields::from_settings(persisted.as_ref()),
             ai_provider: ai_settings.provider,
             model_name: default_model,
             opencode_model: ai_settings.opencode_model,

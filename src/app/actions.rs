@@ -291,6 +291,9 @@ impl YoutubeNativeApp {
     }
 
     pub(super) fn persisted_settings(&self) -> PersistedUiSettings {
+        let current = self.ai_settings_snapshot();
+        let ai = persisted_ai_fields(&current, &self.ai_baseline, &self.ai_persisted);
+
         PersistedUiSettings {
             ui_language: self.ui_language.code().to_string(),
             languages: self.languages.clone(),
@@ -301,7 +304,19 @@ impl YoutubeNativeApp {
             ollama_endpoint_override: self.ollama_endpoint_override.clone(),
             proxy_enabled: self.proxy_enabled,
             proxy_url: self.proxy_url.clone(),
-            ai_provider: self.ai_provider.as_str().to_string(),
+            ai_provider: ai.provider,
+            opencode_chat_url: ai.opencode_chat_url,
+            opencode_models_url: ai.opencode_models_url,
+            opencode_model: ai.opencode_model,
+            opencode_api_key: ai.opencode_api_key,
+        }
+    }
+
+    /// The AI settings the app is using right now, in the same shape startup
+    /// resolution produces, so persistence can compare against the baseline.
+    fn ai_settings_snapshot(&self) -> ResolvedAiSettings {
+        ResolvedAiSettings {
+            provider: self.ai_provider,
             opencode_chat_url: self.opencode_chat_url.clone(),
             opencode_models_url: self.opencode_models_url.clone(),
             opencode_model: self.opencode_model.clone(),
@@ -2021,7 +2036,7 @@ impl AiEnvDefaults {
 
 /// AI settings resolved at startup: persisted value, then environment, then the
 /// built-in default. No `Debug` on purpose: it carries the API key.
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) struct ResolvedAiSettings {
     pub provider: AiProvider,
     pub opencode_chat_url: String,
@@ -2065,6 +2080,93 @@ pub(super) fn resolve_ai_settings(
         ])
         .unwrap_or_default()
         .to_string(),
+    }
+}
+
+/// The AI fields of the settings blob, as loaded at startup. Kept so a value the
+/// user persisted earlier is preserved when the app autosaves without touching it.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(super) struct PersistedAiFields {
+    pub provider: String,
+    pub opencode_chat_url: String,
+    pub opencode_models_url: String,
+    pub opencode_model: String,
+    pub opencode_api_key: String,
+}
+
+impl PersistedAiFields {
+    pub(super) fn from_settings(settings: Option<&PersistedUiSettings>) -> Self {
+        settings
+            .map(|settings| Self {
+                provider: settings.ai_provider.clone(),
+                opencode_chat_url: settings.opencode_chat_url.clone(),
+                opencode_models_url: settings.opencode_models_url.clone(),
+                opencode_model: settings.opencode_model.clone(),
+                opencode_api_key: settings.opencode_api_key.clone(),
+            })
+            .unwrap_or_default()
+    }
+}
+
+impl std::fmt::Debug for PersistedAiFields {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PersistedAiFields")
+            .field("provider", &self.provider)
+            .field("opencode_chat_url", &self.opencode_chat_url)
+            .field("opencode_models_url", &self.opencode_models_url)
+            .field("opencode_model", &self.opencode_model)
+            .field(
+                "opencode_api_key",
+                &(!self.opencode_api_key.is_empty()).then_some("<redacted>"),
+            )
+            .finish()
+    }
+}
+
+/// The AI fields to write into the settings blob. `current` is what the app is
+/// using right now, `baseline` is what startup resolved and `previous` is what
+/// the blob already held. Fields still equal to the baseline keep their previous
+/// value, so environment configuration never gets frozen into the plaintext file
+/// and already persisted values are never dropped by an untouched autosave.
+pub(super) fn persisted_ai_fields(
+    current: &ResolvedAiSettings,
+    baseline: &ResolvedAiSettings,
+    previous: &PersistedAiFields,
+) -> PersistedAiFields {
+    fn merged(current: &str, baseline: &str, previous: &str) -> String {
+        if current == baseline {
+            previous.to_string()
+        } else {
+            current.to_string()
+        }
+    }
+
+    PersistedAiFields {
+        provider: if current.provider == baseline.provider {
+            previous.provider.clone()
+        } else {
+            current.provider.as_str().to_string()
+        },
+        opencode_chat_url: merged(
+            &current.opencode_chat_url,
+            &baseline.opencode_chat_url,
+            &previous.opencode_chat_url,
+        ),
+        opencode_models_url: merged(
+            &current.opencode_models_url,
+            &baseline.opencode_models_url,
+            &previous.opencode_models_url,
+        ),
+        opencode_model: merged(
+            &current.opencode_model,
+            &baseline.opencode_model,
+            &previous.opencode_model,
+        ),
+        opencode_api_key: merged(
+            &current.opencode_api_key,
+            &baseline.opencode_api_key,
+            &previous.opencode_api_key,
+        ),
     }
 }
 
@@ -2228,9 +2330,9 @@ pub(super) fn save_persisted_settings(
 #[cfg(test)]
 mod tests {
     use super::{
-        AiEnvDefaults, AiServiceInput, active_model_for, initial_model_options, ollama_base_url,
-        ollama_settings_from_endpoint, resolve_ai_settings, summary_service_for_settings,
-        validate_history_import_path,
+        AiEnvDefaults, AiServiceInput, PersistedAiFields, ResolvedAiSettings, active_model_for,
+        initial_model_options, ollama_base_url, ollama_settings_from_endpoint, persisted_ai_fields,
+        resolve_ai_settings, summary_service_for_settings, validate_history_import_path,
     };
     use crate::ai::{
         AiProvider, OPENCODE_DEFAULT_CHAT_URL, OPENCODE_DEFAULT_MODELS_URL, SummaryService,
@@ -2306,6 +2408,57 @@ mod tests {
             active_model: "opencode/gpt-5",
             invalid_connection_message: "invalid-connection",
         }
+    }
+
+    #[test]
+    fn persistence_skips_ai_values_that_still_match_the_baseline() {
+        // Environment-provided settings must never be frozen into the settings blob.
+        let baseline: ResolvedAiSettings = resolve_ai_settings(None, &env_defaults());
+        let untouched = baseline.clone();
+        assert_eq!(
+            persisted_ai_fields(&untouched, &baseline, &PersistedAiFields::default()),
+            PersistedAiFields::default(),
+            "an untouched environment API key must stay out of the plaintext settings"
+        );
+
+        let mut edited = baseline.clone();
+        edited.provider = AiProvider::Ollama;
+        edited.opencode_api_key = "oc_sk_typed".to_string();
+        let fields = persisted_ai_fields(&edited, &baseline, &PersistedAiFields::default());
+        assert_eq!(fields.provider, "ollama");
+        assert_eq!(fields.opencode_api_key, "oc_sk_typed");
+        assert_eq!(fields.opencode_chat_url, "", "an untouched URL stays out");
+        assert_eq!(fields.opencode_models_url, "");
+        assert_eq!(fields.opencode_model, "");
+    }
+
+    #[test]
+    fn persistence_keeps_values_the_user_saved_earlier() {
+        let saved = persisted(
+            r#"{
+                "ui_language": "en",
+                "languages": "en,es",
+                "model_name": "llama3.1",
+                "output_style_index": 0,
+                "ollama_host": "127.0.0.1",
+                "ollama_port": "11434",
+                "ollama_endpoint_override": "",
+                "ai_provider": "opencode",
+                "opencode_chat_url": "https://saved.test/chat",
+                "opencode_models_url": "https://saved.test/models",
+                "opencode_model": "saved-model",
+                "opencode_api_key": "oc_sk_saved"
+            }"#,
+        );
+        let previous = PersistedAiFields::from_settings(Some(&saved));
+        let baseline = resolve_ai_settings(Some(&saved), &env_defaults());
+        let untouched = baseline.clone();
+
+        assert_eq!(
+            persisted_ai_fields(&untouched, &baseline, &previous),
+            previous,
+            "an untouched autosave must not erase what the user already saved"
+        );
     }
 
     #[test]

@@ -75,3 +75,22 @@ Respuestas del humano que fijan el alcance:
 - C2 = T4+T5+T6+T7 (estado, persistencia, UI, i18n, docs) va en un commit aparte.
 - Justificación del slice grande: C1 es una sola unidad de comportamiento (proveedor en la capa IA) con sus 24 tests; partirla dejaría código sin cobertura o tests sin comportamiento. C1 toca credenciales (Risk: item 2) y por eso se revisa solo.
 - La rama hereda 8 commits locales previos por delante de `origin/master`, ajenos a este feature.
+
+**L7** Cierre de slices:
+- `b8665e5` C2 = T4+T5+T6+T7 (`src/app.rs`, `src/app/actions.rs`, `src/app/render_main.rs`, `src/ui/i18n.rs`, `README.md`, más el retiro de los `allow(dead_code)` temporales en `src/ai.rs`).
+- Total del feature (`ed57519..b8665e5`): 10 archivos, +1961/−283. Dos slices de comportamiento: C1 (transporte/proveedor, 819 líneas) y C2 (estado/UI/i18n/docs, ~1100 líneas). Se dejan así porque cada uno es una unidad coherente con sus tests; partirlas crearía código sin cobertura. Para el PR esto excede el tamaño de revisión cómodo: evaluar PR encadenado si el humano quiere partirlo.
+- Checks al cerrar C2: `cargo fmt --all` ok, `cargo clippy --all-targets --all-features -- -D warnings` ok, `cargo test --all-targets --all-features` 73 passed / 0 failed.
+
+**L8** Verificación independiente (Risk: item 2) y corrección del bloqueante F1:
+- El verificador dio `fail` en C2: cuando la configuración de la UI falla, los cuatro fallbacks (`análisis`, `chat`, `reproceso`, `auto-proceso`) clonaban `state.summary_service`, armado con `from_env()`. Con `AI_PROVIDER=opencode` en el entorno y Ollama elegido en la UI, el transcript, el modelo y la API key iban al gateway mientras la UI mostraba Ollama. Fuga real de credencial.
+- Corrección (commit siguiente a `b8665e5`): el servicio inicial se arma con `from_env_for(proveedor resuelto)` y `fallback_summary_service(provider)` es la única fuente de los cuatro fallbacks; `from_env`/`from_lookup`/`resolve_provider` quedan como lectores solo-de-test porque la resolución de proveedor vive en la capa de app.
+- Tests de regresión agregados: fallback sigue al proveedor elegido, mapeo Ollama desde una base OpenCode descarta endpoint/modelo del gateway, rechazo de tokens con CRLF inyectado, el token nunca aparece en `Debug`/status/error, y el request OpenCode lleva realmente `Authorization`, `x-opencode-session` y el User-Agent propio con la forma documentada.
+- Advisories no bloqueantes del verificador, aceptados y no accionados: (A-1) el texto de error para cuerpo malformado cambia de `reqwest` a `serde` (mismo fallback, misma clasificación de retry); (A-2) un body de `/models` con otra forma da lista vacía sin error; (A-3) una key con caracteres no gráficos se omite en silencio y el gateway responde 401.
+
+**L9** Cierre:
+- Re-verificación independiente del fix: `pass-with-unverified`. F1 cerrado en `src/app/actions.rs:389,878,1504,1612` y `src/app.rs:302`; inventario completo de las construcciones de `SummaryService` en producción, todas con proveedor explícito o el resuelto por la app.
+- Guardas agregadas en `efd0caa`: un servicio Ollama que todavía retiene el token no manda `Authorization`, `x-opencode-session` ni User-Agent; y el cableado de GUI (los cuatro fallbacks + servicio inicial) queda fijado porque no es alcanzable desde tests unitarios.
+- Checks finales: `cargo fmt` ok, `cargo clippy --all-targets --all-features -- -D warnings` ok, `cargo test --all-targets --all-features` 81 passed / 0 failed, `cargo build --release` ok.
+- Assess nativo (RDD on) sobre `ed57519..HEAD`: `reviewDue=false` (`under_budget`) aun después de escalar Task Size item 2 (security); el plan nativo no pide revisión para este candidato. La verificación independiente que sí corresponde por item 2 está hecha (dos pasadas).
+- No verificado (sin key real ni red): que el gateway acepte el `Bearer`, que `/v1/models` devuelva `data[].id`, y que `response_format` json_object se honre en los modelos de Go. En caso de rechazo, el error es visible (401/403/404 → fallback extractivo con el status en el texto) y el token nunca aparece en ese texto.
+- Entrega: la rama `feat/opencode-provider` queda lista con 5 commits (`5c33106`, `c63bb28`, `b8665e5`, `4904450`, `efd0caa`). Push, PR y merge son decisión del humano.

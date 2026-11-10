@@ -1451,6 +1451,25 @@ mod tests {
     }
 
     #[test]
+    fn ollama_service_holding_a_token_sends_no_gateway_headers() {
+        let service = SummaryService::from_lookup(|_| None)
+            .with_api_token("oc_sk_probe_secret")
+            .with_provider(AiProvider::Ollama)
+            .with_endpoint("http://127.0.0.1:11434/api/chat");
+        assert!(service.has_api_token());
+
+        let request = service
+            .apply_provider_headers(service.client.post(service.endpoint()))
+            .build()
+            .expect("request should build");
+
+        assert!(request.headers().get("authorization").is_none());
+        assert!(request.headers().get("x-opencode-session").is_none());
+        assert!(request.headers().get("user-agent").is_none());
+        assert!(!format!("{service:?}").contains("oc_sk_probe_secret"));
+    }
+
+    #[test]
     fn opencode_models_body_tolerates_extra_fields() {
         assert_eq!(
             parse_models_body(

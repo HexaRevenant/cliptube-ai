@@ -2704,7 +2704,30 @@ mod tests {
     }
 
     #[test]
-    fn fallback_summary_service_follows_the_selected_provider() {
+    fn no_production_fallback_uses_the_environment_provider() {
+        // The four invalid-configuration fallbacks and the startup service live in
+        // GUI code that unit tests cannot reach, so the wiring itself is pinned here.
+        let actions = include_str!("actions.rs");
+        let state_clone = concat!("(*self.state.", "summary_service).clone()");
+        assert!(
+            !actions.contains(state_clone),
+            "a fallback went back to the environment-resolved state service"
+        );
+        let app_provider_fallback = concat!("fallback_summary_service(self.", "ai_provider)");
+        assert_eq!(
+            actions.matches(app_provider_fallback).count(),
+            4,
+            "the four invalid-configuration fallbacks must follow the selected provider"
+        );
+        assert!(
+            include_str!("../app.rs")
+                .contains("SummaryService::from_env_for(ai_settings.provider)"),
+            "the startup service must use the resolved provider"
+        );
+    }
+
+    #[test]
+    fn fallback_follows_the_selected_provider() {
         let ollama = fallback_summary_service(AiProvider::Ollama);
         assert_eq!(ollama.provider(), AiProvider::Ollama);
         assert!(

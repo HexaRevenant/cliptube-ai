@@ -176,16 +176,23 @@ impl fmt::Debug for SummaryService {
 }
 
 impl SummaryService {
+    /// Environment-only base service. The app layer resolves the active provider
+    /// (persisted > `AI_PROVIDER` > Ollama) in `resolve_ai_settings`, so this
+    /// reader exists for the environment-precedence tests only.
+    #[cfg(test)]
     pub fn from_env() -> Self {
         Self::from_lookup(|key| std::env::var(key).ok())
     }
 
     /// Environment defaults for an explicit provider, ignoring `AI_PROVIDER`.
-    /// The app layer uses this when the UI switches provider.
+    /// The app layer uses this when the UI switches provider and for the
+    /// configuration-error fallback, which must never follow the environment
+    /// provider instead of the one selected in the app.
     pub fn from_env_for(provider: AiProvider) -> Self {
         Self::build(provider, &|key| std::env::var(key).ok())
     }
 
+    #[cfg(test)]
     fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Self {
         let provider = resolve_provider(lookup("AI_PROVIDER").as_deref());
         Self::build(provider, &lookup)
@@ -737,6 +744,7 @@ fn new_session_id() -> String {
     id
 }
 
+#[cfg(test)]
 fn resolve_provider(raw: Option<&str>) -> AiProvider {
     raw.and_then(AiProvider::from_str).unwrap_or_default()
 }
@@ -1314,5 +1322,143 @@ mod tests {
         } else {
             unsafe { std::env::remove_var("OLLAMA_MODEL") };
         }
+    }
+
+    #[test]
+    fn header_safety_rejects_crlf_and_non_graphic_tokens() {
+        for token in [
+            "oc_sk_ok\r\nX-Injected: 1",
+            "oc_sk_ok\nX-Injected: 1",
+            "oc_sk_ok\rX-Injected: 1",
+            "oc_sk\tok",
+            "oc_sk ok",
+            "clé",
+        ] {
+            let headers = request_headers(AiProvider::OpenCode, "ses_abc", Some(token));
+            assert!(
+                headers.iter().all(|(name, _)| name != "Authorization"),
+                "token {token:?} produced an Authorization header"
+            );
+            assert!(
+                headers.iter().all(|(_, value)| !value.contains("Injected")),
+                "token {token:?} injected a header"
+            );
+        }
+
+        // Surrounding whitespace is trimmed into a valid value, never pasted raw.
+        for token in ["oc_sk_ok\r", "  oc_sk_ok\n", "\toc_sk_ok  "] {
+            let headers = request_headers(AiProvider::OpenCode, "ses_abc", Some(token));
+            assert!(
+                headers
+                    .iter()
+                    .any(|(name, value)| name == "Authorization" && value == "Bearer oc_sk_ok"),
+                "token {token:?} should be trimmed into a valid bearer header"
+            );
+        }
+
+        let headers = request_headers(AiProvider::OpenCode, "ses_abc", Some("oc_sk_AbC-123_xyz"));
+        assert!(headers.contains(&(
+            "Authorization".to_string(),
+            "Bearer oc_sk_AbC-123_xyz".to_string()
+        )));
+    }
+
+    #[test]
+    fn token_never_reaches_debug_status_or_error_text() {
+        let service = SummaryService::from_lookup(|_| None)
+            .with_provider(AiProvider::OpenCode)
+            .with_model("go-model")
+            .with_api_token("oc_sk_probe_secret");
+
+        let debug = format!("{service:?}");
+        assert!(
+            !debug.contains("oc_sk_probe_secret"),
+            "leak in Debug: {debug}"
+        );
+
+        let status = summary_status(service.provider(), service.model_name(), 2);
+        assert!(
+            !status.contains("oc_sk_probe_secret"),
+            "leak in status: {status}"
+        );
+        assert!(
+            !SummaryError::EmptyResponse
+                .to_string()
+                .contains("oc_sk_probe_secret")
+        );
+
+        assert!(service.has_api_token());
+        assert_eq!(service.session_id().len(), 36);
+        assert!(service.session_id().starts_with("ses_"));
+    }
+
+    #[test]
+    fn opencode_requests_attach_the_documented_headers() {
+        let service = SummaryService::from_lookup(|_| None)
+            .with_provider(AiProvider::OpenCode)
+            .with_endpoint(OPENCODE_DEFAULT_CHAT_URL)
+            .with_model("go-model")
+            .with_api_token("oc_sk_probe");
+        let payload = build_chat_payload(AiProvider::OpenCode, "go-model", "hola", true);
+
+        let request = service
+            .apply_provider_headers(service.client.post(service.endpoint()))
+            .json(&payload)
+            .build()
+            .expect("request should build");
+
+        assert_eq!(
+            request
+                .headers()
+                .get("authorization")
+                .and_then(|value| value.to_str().ok()),
+            Some("Bearer oc_sk_probe")
+        );
+        assert_eq!(
+            request
+                .headers()
+                .get("x-opencode-session")
+                .and_then(|value| value.to_str().ok()),
+            Some(service.session_id())
+        );
+        assert_eq!(
+            request
+                .headers()
+                .get("user-agent")
+                .and_then(|value| value.to_str().ok()),
+            Some(format!("cliptube-ai/{}", env!("CARGO_PKG_VERSION")).as_str())
+        );
+        assert_eq!(request.url().as_str(), OPENCODE_DEFAULT_CHAT_URL);
+        assert_eq!(payload["stream"], serde_json::json!(false));
+        assert_eq!(
+            payload["response_format"],
+            serde_json::json!({ "type": "json_object" })
+        );
+
+        let ollama_request = SummaryService::from_lookup(|_| None)
+            .apply_provider_headers(service.client.post("http://127.0.0.1:11434/api/chat"))
+            .json(&build_chat_payload(
+                AiProvider::Ollama,
+                "llama3",
+                "hola",
+                true,
+            ))
+            .build()
+            .expect("request should build");
+        assert!(ollama_request.headers().get("authorization").is_none());
+        assert!(ollama_request.headers().get("x-opencode-session").is_none());
+        assert!(ollama_request.headers().get("user-agent").is_none());
+    }
+
+    #[test]
+    fn opencode_models_body_tolerates_extra_fields() {
+        assert_eq!(
+            parse_models_body(
+                AiProvider::OpenCode,
+                r#"{"object":"list","data":[{"id":"m1","object":"model"},{}]}"#
+            )
+            .unwrap(),
+            vec!["m1".to_string()]
+        );
     }
 }

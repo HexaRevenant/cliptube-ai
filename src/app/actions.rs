@@ -401,7 +401,7 @@ impl YoutubeNativeApp {
                 );
                 self.status_text =
                     format!("{error} · usando la configuración por defecto del proveedor de IA");
-                (*self.state.summary_service).clone()
+                fallback_summary_service(self.ai_provider)
             }
         };
 
@@ -890,7 +890,7 @@ impl YoutubeNativeApp {
                 warn!(
                     "Configuración de IA inválida para chat. Usando fallback de servicio por defecto: {error}"
                 );
-                (*self.state.summary_service).clone()
+                fallback_summary_service(self.ai_provider)
             }
         };
 
@@ -1516,7 +1516,7 @@ impl YoutubeNativeApp {
                 warn!(
                     "Configuración de IA inválida para reproceso de resúmenes. Usando fallback de servicio por defecto: {error}"
                 );
-                (*self.state.summary_service).clone()
+                fallback_summary_service(self.ai_provider)
             }
         };
 
@@ -1624,7 +1624,7 @@ impl YoutubeNativeApp {
                 warn!(
                     "Configuración de IA inválida para auto-proceso. Usando fallback de servicio por defecto: {error}"
                 );
-                (*self.state.summary_service).clone()
+                fallback_summary_service(self.ai_provider)
             }
         };
 
@@ -2282,6 +2282,13 @@ pub(super) fn summary_service_for_settings(
     }
 }
 
+/// Service used when the UI configuration cannot build one. It always follows
+/// the provider selected in the app, never `AI_PROVIDER`: an environment set to
+/// `opencode` must not route Ollama-selected transcripts and keys to the gateway.
+pub(super) fn fallback_summary_service(provider: AiProvider) -> SummaryService {
+    SummaryService::from_env_for(provider)
+}
+
 pub(super) fn ollama_settings_from_endpoint(endpoint: &str) -> (String, String, String) {
     let trimmed = endpoint.trim();
     let without_suffix = trimmed.trim_end_matches("/api/chat").trim_end_matches('/');
@@ -2331,8 +2338,9 @@ pub(super) fn save_persisted_settings(
 mod tests {
     use super::{
         AiEnvDefaults, AiServiceInput, PersistedAiFields, ResolvedAiSettings, active_model_for,
-        initial_model_options, ollama_base_url, ollama_settings_from_endpoint, persisted_ai_fields,
-        resolve_ai_settings, summary_service_for_settings, validate_history_import_path,
+        fallback_summary_service, initial_model_options, ollama_base_url,
+        ollama_settings_from_endpoint, persisted_ai_fields, resolve_ai_settings,
+        summary_service_for_settings, validate_history_import_path,
     };
     use crate::ai::{
         AiProvider, OPENCODE_DEFAULT_CHAT_URL, OPENCODE_DEFAULT_MODELS_URL, SummaryService,
@@ -2693,5 +2701,41 @@ mod tests {
         assert_eq!(host, "host");
         assert_eq!(port, "11434");
         assert_eq!(override_url, "");
+    }
+
+    #[test]
+    fn fallback_summary_service_follows_the_selected_provider() {
+        let ollama = fallback_summary_service(AiProvider::Ollama);
+        assert_eq!(ollama.provider(), AiProvider::Ollama);
+        assert!(
+            !ollama.endpoint().contains("opencode.ai"),
+            "unexpected endpoint: {}",
+            ollama.endpoint()
+        );
+        assert!(!ollama.endpoint().contains("/openai/v1/chat/completions"));
+
+        let opencode = fallback_summary_service(AiProvider::OpenCode);
+        assert_eq!(opencode.provider(), AiProvider::OpenCode);
+        assert!(
+            opencode.endpoint().contains("/openai/v1/chat/completions"),
+            "unexpected endpoint: {}",
+            opencode.endpoint()
+        );
+        assert!(opencode.models_url().ends_with("/v1/models"));
+    }
+
+    #[test]
+    fn ollama_mapping_from_an_opencode_base_drops_the_gateway_endpoint() {
+        let base = SummaryService::from_env_for(AiProvider::OpenCode)
+            .with_api_token("oc_sk_env_probe")
+            .with_model("go-model");
+
+        let service = summary_service_for_settings(&base, &ollama_input("gpu-box", "11434", ""))
+            .expect("a valid ollama configuration should build");
+
+        assert_eq!(service.provider(), AiProvider::Ollama);
+        assert_eq!(service.endpoint(), "http://gpu-box:11434/api/chat");
+        assert_eq!(service.models_url(), "http://gpu-box:11434/api/tags");
+        assert_eq!(service.model_name(), "llama3.1");
     }
 }

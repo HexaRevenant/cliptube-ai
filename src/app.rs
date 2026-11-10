@@ -307,7 +307,7 @@ impl YoutubeNativeApp {
         let persisted = cc.storage.and_then(load_persisted_settings);
         let ai_settings =
             resolve_ai_settings(persisted.as_ref(), &AiEnvDefaults::from_process_env());
-        let summary_service = Arc::new(SummaryService::from_env());
+        let summary_service = Arc::new(SummaryService::from_env_for(ai_settings.provider));
         let ollama_defaults = SummaryService::from_env_for(AiProvider::Ollama);
         let ui_language = persisted
             .as_ref()

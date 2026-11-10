@@ -353,12 +353,14 @@ impl SummaryService {
 
     /// OpenCode Go rejects unauthenticated requests, so stop before spending a
     /// round trip and tell the user what is actually missing.
-    fn missing_credentials_error(&self) -> Option<SummaryError> {
+    fn missing_credentials_error(&self, response_language: &str) -> Option<SummaryError> {
         if self.provider == AiProvider::OpenCode && !self.has_api_token() {
-            return Some(SummaryError::InvalidResponse(
+            let message = if response_language.starts_with("en") {
+                "OpenCode Go requires an API key: paste it in the provider API key field or export OPENCODE_API_KEY"
+            } else {
                 "OpenCode Go requiere una API key: pegala en el campo API key del proveedor o exportá OPENCODE_API_KEY"
-                    .to_string(),
-            ));
+            };
+            return Some(SummaryError::InvalidResponse(message.to_string()));
         }
         None
     }
@@ -387,7 +389,7 @@ impl SummaryService {
             response_language,
             transcript.full_text.chars().count()
         );
-        if let Some(error) = self.missing_credentials_error() {
+        if let Some(error) = self.missing_credentials_error(response_language) {
             return Ok(self.local_fallback(
                 transcript,
                 output_style,
@@ -421,8 +423,13 @@ impl SummaryService {
                     chunks.len(),
                     summary.summary.chars().count()
                 );
-                summary.status =
-                    summary_status(self.provider(), &self.model, chunks.len(), truncated);
+                summary.status = summary_status(
+                    self.provider(),
+                    &self.model,
+                    chunks.len(),
+                    truncated,
+                    response_language,
+                );
                 Ok(summary)
             }
             Err(error) => {
@@ -451,6 +458,10 @@ impl SummaryService {
         replace_share_text: bool,
         response_language: &str,
     ) -> Result<String, SummaryError> {
+        if let Some(error) = self.missing_credentials_error(response_language) {
+            return Err(error);
+        }
+
         let cleaned = clean_transcript(transcript_text);
         let context = limit_chars(&cleaned, 30_000);
         let prompt = if replace_share_text {
@@ -814,25 +825,45 @@ fn resolve_provider(raw: Option<&str>) -> AiProvider {
 }
 
 /// Status line shown after a successful AI summary.
-fn summary_status(provider: AiProvider, model: &str, chunks: usize, truncated: bool) -> String {
-    let mut status = if chunks > 1 {
-        format!(
+fn summary_status(
+    provider: AiProvider,
+    model: &str,
+    chunks: usize,
+    truncated: bool,
+    response_language: &str,
+) -> String {
+    let english = response_language.starts_with("en");
+    let mut status = match (chunks > 1, english) {
+        (true, false) => format!(
             "Resumen IA generado con {} ({}) usando {} bloques del transcript limpio.",
             provider.status_label(),
             model,
             chunks
-        )
-    } else {
-        format!(
+        ),
+        (true, true) => format!(
+            "AI summary generated with {} ({}) using {} chunks of the cleaned transcript.",
+            provider.status_label(),
+            model,
+            chunks
+        ),
+        (false, false) => format!(
             "Resumen IA generado con {} ({}).",
             provider.status_label(),
             model
-        )
+        ),
+        (false, true) => format!(
+            "AI summary generated with {} ({}).",
+            provider.status_label(),
+            model
+        ),
     };
 
     if truncated {
-        status
-            .push_str(" El transcript se recortó: el resto no entró en los bloques configurados.");
+        status.push_str(if english {
+            " The transcript was truncated: the rest did not fit in the configured chunks."
+        } else {
+            " El transcript se recortó: el resto no entró en los bloques configurados."
+        });
     }
 
     status
@@ -1299,14 +1330,29 @@ mod tests {
     }
 
     #[test]
+    fn status_and_credential_messages_follow_the_response_language() {
+        let english = summary_status(AiProvider::OpenCode, "go-model", 2, true, "en");
+        assert!(english.starts_with("AI summary generated with OpenCode Go"));
+        assert!(english.contains("was truncated"));
+
+        let service = SummaryService::from_lookup(|_| None).with_provider(AiProvider::OpenCode);
+        let error = service
+            .missing_credentials_error("en")
+            .expect("opencode without a key must be rejected");
+        assert!(error.user_message().contains("requires an API key"));
+    }
+
+    #[test]
     fn truncation_is_reported_in_the_status_line() {
-        let status = summary_status(AiProvider::OpenCode, "go-model", 2, true);
+        let status = summary_status(AiProvider::OpenCode, "go-model", 2, true, "es");
         assert!(status.contains("OpenCode Go (go-model)"));
         assert!(
             status.contains("El transcript se recortó"),
             "unexpected status: {status}"
         );
-        assert!(!summary_status(AiProvider::OpenCode, "go-model", 2, false).contains("recortó"));
+        assert!(
+            !summary_status(AiProvider::OpenCode, "go-model", 2, false, "es").contains("recortó")
+        );
     }
 
     #[test]
@@ -1336,15 +1382,15 @@ mod tests {
             .with_provider(AiProvider::OpenCode)
             .with_model("go-model");
         let error = without_key
-            .missing_credentials_error()
+            .missing_credentials_error("es")
             .expect("opencode without a key must be rejected locally");
         assert!(error.user_message().contains("requiere una API key"));
 
         let with_key = without_key.with_api_token("oc_sk_probe");
-        assert!(with_key.missing_credentials_error().is_none());
+        assert!(with_key.missing_credentials_error("es").is_none());
 
         let ollama = SummaryService::from_lookup(|_| None);
-        assert!(ollama.missing_credentials_error().is_none());
+        assert!(ollama.missing_credentials_error("es").is_none());
     }
 
     #[test]
@@ -1363,15 +1409,15 @@ mod tests {
     #[test]
     fn ollama_status_text_is_unchanged() {
         assert_eq!(
-            summary_status(AiProvider::Ollama, "llama3", 1, false),
+            summary_status(AiProvider::Ollama, "llama3", 1, false, "es"),
             "Resumen IA generado con Ollama local (llama3)."
         );
         assert_eq!(
-            summary_status(AiProvider::Ollama, "llama3", 3, false),
+            summary_status(AiProvider::Ollama, "llama3", 3, false, "es"),
             "Resumen IA generado con Ollama local (llama3) usando 3 bloques del transcript limpio."
         );
         assert_eq!(
-            summary_status(AiProvider::OpenCode, "go-model", 1, false),
+            summary_status(AiProvider::OpenCode, "go-model", 1, false, "es"),
             "Resumen IA generado con OpenCode Go (go-model)."
         );
     }
@@ -1523,7 +1569,7 @@ mod tests {
             "leak in Debug: {debug}"
         );
 
-        let status = summary_status(service.provider(), service.model_name(), 2, false);
+        let status = summary_status(service.provider(), service.model_name(), 2, false, "es");
         assert!(
             !status.contains("oc_sk_probe_secret"),
             "leak in status: {status}"

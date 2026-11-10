@@ -70,20 +70,36 @@ pub(crate) fn strip_rolling_overlap(previous: &str, current: &str) -> String {
         return current.to_string();
     }
 
-    let max_overlap = previous_words.len().min(current_words.len());
+    // Normalize each word once: comparing normalized words pairwise would build a
+    // String for every comparison, and this runs for every caption line.
+    let previous_normalized = previous_words
+        .iter()
+        .map(|word| normalize_word(word))
+        .collect::<Vec<_>>();
+    let current_normalized = current_words
+        .iter()
+        .map(|word| normalize_word(word))
+        .collect::<Vec<_>>();
+
+    let max_overlap = previous_normalized.len().min(current_normalized.len());
     for overlap in (1..=max_overlap).rev() {
-        let tail = &previous_words[previous_words.len() - overlap..];
-        let head = &current_words[..overlap];
-        let matches = tail
-            .iter()
-            .zip(head.iter())
-            .all(|(left, right)| normalize_for_dedup(left) == normalize_for_dedup(right));
-        if matches {
+        let tail = &previous_normalized[previous_normalized.len() - overlap..];
+        let head = &current_normalized[..overlap];
+        if tail == head {
             return current_words[overlap..].join(" ");
         }
     }
 
     current.to_string()
+}
+
+/// Lowercased alphanumeric core of a word, so punctuation and case do not defeat
+/// the overlap comparison.
+fn normalize_word(word: &str) -> String {
+    word.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(|c| c.to_lowercase())
+        .collect()
 }
 
 pub(crate) fn dedupe_repeated_halves(line: &str) -> String {
@@ -267,6 +283,29 @@ mod tests {
         assert_eq!(
             strip_rolling_overlap("hola mundo", "mundo entero"),
             "entero"
+        );
+    }
+
+    #[test]
+    fn strip_rolling_overlap_ignores_case_and_punctuation() {
+        assert_eq!(
+            strip_rolling_overlap("Hola, MUNDO.", "mundo entero, otra vez"),
+            "entero, otra vez"
+        );
+        assert_eq!(
+            strip_rolling_overlap("hola mundo", "mundo"),
+            "",
+            "a line fully covered by the previous tail leaves nothing"
+        );
+        assert_eq!(strip_rolling_overlap("", "linea suelta"), "linea suelta");
+    }
+
+    #[test]
+    fn clean_transcript_keeps_lines_without_overlap() {
+        let raw = "primera linea distinta\nsegunda linea sin relacion";
+        assert_eq!(
+            clean_transcript(raw),
+            "primera linea distinta\nsegunda linea sin relacion"
         );
     }
 

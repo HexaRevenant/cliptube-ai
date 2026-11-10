@@ -1004,9 +1004,10 @@ impl YoutubeNativeApp {
         if let Ok(style_index) = usize::try_from(entry.output_style_index) {
             self.output_style_index = style_index;
         }
-        if !entry.model_name.is_empty() {
-            self.set_active_model(entry.model_name.clone());
-        }
+        // The stored model and endpoint are provenance of how this video was
+        // summarized, shown from the history entry itself. They must not rewrite
+        // the active provider's configuration: a video produced with OpenCode
+        // would otherwise replace the Ollama model (and the reverse).
         if !entry.language_label.is_empty() {
             // Stored video_meta already contains language info
         }
@@ -2723,6 +2724,25 @@ mod tests {
             include_str!("../app.rs")
                 .contains("SummaryService::from_env_for(ai_settings.provider)"),
             "the startup service must use the resolved provider"
+        );
+    }
+
+    #[test]
+    fn history_load_never_rewrites_the_active_model() {
+        // The stored model is provenance, not configuration: applying it would
+        // hand an OpenCode model name to an Ollama run (and the reverse).
+        let actions = include_str!("actions.rs");
+        let load_start = actions
+            .find("pub(super) fn load_video_from_db")
+            .expect("load_video_from_db must exist");
+        let load_end = actions[load_start..]
+            .find("\n    }")
+            .map(|offset| load_start + offset)
+            .expect("load_video_from_db must end");
+        let body = &actions[load_start..load_end];
+        assert!(
+            !body.contains("set_active_model"),
+            "loading a history entry must not rewrite the active model"
         );
     }
 

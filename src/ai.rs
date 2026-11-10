@@ -13,7 +13,7 @@ use self::{
     prompts::{build_chat_text, build_chunk_prompt, build_combine_prompt, build_final_prompt},
     text::{
         clean_transcript, dedup_items, limit_chars, normalize_text, select_relevant_sentences,
-        split_into_chunks,
+        split_into_chunks_reporting,
     },
 };
 use crate::transcript::TranscriptBundle;
@@ -207,10 +207,14 @@ impl SummaryService {
         let max_chars = lookup("MAX_TRANSCRIPT_CHARS_FOR_AI")
             .and_then(|value| value.parse::<usize>().ok())
             .unwrap_or(400_000);
-        let chunk_size = lookup("OLLAMA_CHUNK_SIZE")
+        // `AI_*` is the provider-neutral name; the `OLLAMA_*` names are kept as
+        // aliases so existing environments keep working.
+        let chunk_size = lookup("AI_CHUNK_SIZE")
+            .or_else(|| lookup("OLLAMA_CHUNK_SIZE"))
             .and_then(|value| value.parse::<usize>().ok())
             .unwrap_or(max_chars);
-        let max_chunks = lookup("OLLAMA_MAX_CHUNKS")
+        let max_chunks = lookup("AI_MAX_CHUNKS")
+            .or_else(|| lookup("OLLAMA_MAX_CHUNKS"))
             .and_then(|value| value.parse::<usize>().ok())
             .unwrap_or(6);
 
@@ -268,6 +272,16 @@ impl SummaryService {
 
     pub fn provider(&self) -> AiProvider {
         self.provider
+    }
+
+    #[cfg(test)]
+    pub fn chunk_size(&self) -> usize {
+        self.chunk_size
+    }
+
+    #[cfg(test)]
+    pub fn max_chunks(&self) -> usize {
+        self.max_chunks
     }
 
     pub fn models_url(&self) -> &str {
@@ -363,7 +377,16 @@ impl SummaryService {
         );
         let cleaned = clean_transcript(&transcript.full_text);
         let limited = limit_chars(&cleaned, self.max_chars);
-        let chunks = split_into_chunks(&limited, self.chunk_size, self.max_chunks);
+        let (chunks, truncated) =
+            split_into_chunks_reporting(&limited, self.chunk_size, self.max_chunks);
+        if truncated {
+            warn!(
+                "ai summarize {} recortó el transcript: {} bloques de {} chars cubren solo una parte (subí AI_MAX_CHUNKS o AI_CHUNK_SIZE)",
+                self.provider.as_str(),
+                chunks.len(),
+                self.chunk_size
+            );
+        }
 
         match self
             .summarize_with_provider(transcript, &chunks, output_style, response_language)
@@ -377,7 +400,8 @@ impl SummaryService {
                     chunks.len(),
                     summary.summary.chars().count()
                 );
-                summary.status = summary_status(self.provider(), &self.model, chunks.len());
+                summary.status =
+                    summary_status(self.provider(), &self.model, chunks.len(), truncated);
                 Ok(summary)
             }
             Err(error) => {
@@ -750,8 +774,8 @@ fn resolve_provider(raw: Option<&str>) -> AiProvider {
 }
 
 /// Status line shown after a successful AI summary.
-fn summary_status(provider: AiProvider, model: &str, chunks: usize) -> String {
-    if chunks > 1 {
+fn summary_status(provider: AiProvider, model: &str, chunks: usize, truncated: bool) -> String {
+    let mut status = if chunks > 1 {
         format!(
             "Resumen IA generado con {} ({}) usando {} bloques del transcript limpio.",
             provider.status_label(),
@@ -764,7 +788,14 @@ fn summary_status(provider: AiProvider, model: &str, chunks: usize) -> String {
             provider.status_label(),
             model
         )
+    };
+
+    if truncated {
+        status
+            .push_str(" El transcript se recortó: el resto no entró en los bloques configurados.");
     }
+
+    status
 }
 
 /// Derive the Ollama `/api/tags` URL from its chat endpoint.
@@ -1214,17 +1245,49 @@ mod tests {
     }
 
     #[test]
+    fn truncation_is_reported_in_the_status_line() {
+        let status = summary_status(AiProvider::OpenCode, "go-model", 2, true);
+        assert!(status.contains("OpenCode Go (go-model)"));
+        assert!(
+            status.contains("El transcript se recortó"),
+            "unexpected status: {status}"
+        );
+        assert!(!summary_status(AiProvider::OpenCode, "go-model", 2, false).contains("recortó"));
+    }
+
+    #[test]
+    fn ai_chunk_names_win_over_the_legacy_ollama_aliases() {
+        let legacy = SummaryService::from_lookup(|key| match key {
+            "OLLAMA_CHUNK_SIZE" => Some("111".to_string()),
+            "OLLAMA_MAX_CHUNKS" => Some("2".to_string()),
+            _ => None,
+        });
+        assert_eq!(legacy.chunk_size(), 111);
+        assert_eq!(legacy.max_chunks(), 2);
+
+        let preferred = SummaryService::from_lookup(|key| match key {
+            "AI_CHUNK_SIZE" => Some("222".to_string()),
+            "AI_MAX_CHUNKS" => Some("4".to_string()),
+            "OLLAMA_CHUNK_SIZE" => Some("111".to_string()),
+            "OLLAMA_MAX_CHUNKS" => Some("2".to_string()),
+            _ => None,
+        });
+        assert_eq!(preferred.chunk_size(), 222);
+        assert_eq!(preferred.max_chunks(), 4);
+    }
+
+    #[test]
     fn ollama_status_text_is_unchanged() {
         assert_eq!(
-            summary_status(AiProvider::Ollama, "llama3", 1),
+            summary_status(AiProvider::Ollama, "llama3", 1, false),
             "Resumen IA generado con Ollama local (llama3)."
         );
         assert_eq!(
-            summary_status(AiProvider::Ollama, "llama3", 3),
+            summary_status(AiProvider::Ollama, "llama3", 3, false),
             "Resumen IA generado con Ollama local (llama3) usando 3 bloques del transcript limpio."
         );
         assert_eq!(
-            summary_status(AiProvider::OpenCode, "go-model", 1),
+            summary_status(AiProvider::OpenCode, "go-model", 1, false),
             "Resumen IA generado con OpenCode Go (go-model)."
         );
     }
@@ -1376,7 +1439,7 @@ mod tests {
             "leak in Debug: {debug}"
         );
 
-        let status = summary_status(service.provider(), service.model_name(), 2);
+        let status = summary_status(service.provider(), service.model_name(), 2, false);
         assert!(
             !status.contains("oc_sk_probe_secret"),
             "leak in status: {status}"

@@ -22,6 +22,8 @@ pub fn validate_startup_config() -> Result<(), String> {
     }
 
     parse_positive_usize_env("MAX_TRANSCRIPT_CHARS_FOR_AI")?;
+    parse_positive_usize_env("AI_CHUNK_SIZE")?;
+    parse_positive_usize_env("AI_MAX_CHUNKS")?;
     parse_positive_usize_env("OLLAMA_CHUNK_SIZE")?;
     parse_positive_usize_env("OLLAMA_MAX_CHUNKS")?;
 

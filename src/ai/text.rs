@@ -87,20 +87,34 @@ pub(crate) fn limit_chars(input: &str, max_chars: usize) -> String {
     input.chars().take(max_chars).collect()
 }
 
+#[cfg(test)]
 pub(crate) fn split_into_chunks(input: &str, chunk_size: usize, max_chunks: usize) -> Vec<String> {
+    split_into_chunks_reporting(input, chunk_size, max_chunks).0
+}
+
+/// Same split, but also reports whether the `max_chunks` cap dropped content, so
+/// the caller can tell the user instead of silently summarizing only a prefix.
+pub(crate) fn split_into_chunks_reporting(
+    input: &str,
+    chunk_size: usize,
+    max_chunks: usize,
+) -> (Vec<String>, bool) {
     if input.is_empty() {
-        return Vec::new();
+        return (Vec::new(), false);
     }
 
+    let lines: Vec<&str> = input.lines().collect();
     let mut chunks = Vec::new();
     let mut current = String::new();
+    let mut truncated = false;
 
-    for line in input.lines() {
+    for (index, line) in lines.iter().enumerate() {
         let proposed_len = current.chars().count() + line.chars().count() + 1;
         if proposed_len > chunk_size && !current.is_empty() {
             chunks.push(current.trim().to_string());
             current.clear();
             if chunks.len() >= max_chunks {
+                truncated = lines[index..].iter().any(|line| !line.trim().is_empty());
                 break;
             }
         }
@@ -115,7 +129,7 @@ pub(crate) fn split_into_chunks(input: &str, chunk_size: usize, max_chunks: usiz
         chunks.push(current.trim().to_string());
     }
 
-    chunks
+    (chunks, truncated)
 }
 
 pub(crate) fn select_relevant_sentences(text: &str, limit: usize) -> Vec<String> {
@@ -189,7 +203,7 @@ pub(crate) fn dedup_items(items: Vec<String>) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{clean_transcript, limit_chars, split_into_chunks};
+    use super::{clean_transcript, limit_chars, split_into_chunks, split_into_chunks_reporting};
 
     #[test]
     fn clean_transcript_removes_noise_and_duplicates() {
@@ -203,6 +217,18 @@ mod tests {
     fn limit_chars_respects_max() {
         let text = "abcdef";
         assert_eq!(limit_chars(text, 3), "abc");
+    }
+
+    #[test]
+    fn split_into_chunks_reports_a_dropped_tail() {
+        let input = "a\nb\nc\nd\ne\nf";
+        let (chunks, truncated) = split_into_chunks_reporting(input, 3, 2);
+        assert_eq!(chunks.len(), 2);
+        assert!(truncated, "the cap dropped the remaining lines");
+
+        let (all, truncated) = split_into_chunks_reporting(input, 100, 2);
+        assert_eq!(all.len(), 1);
+        assert!(!truncated, "everything fit in one chunk");
     }
 
     #[test]

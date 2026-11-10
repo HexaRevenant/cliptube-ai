@@ -68,8 +68,8 @@
 - `OLLAMA_MODEL` → default model
 - `OLLAMA_CHAT_URL` → Ollama chat endpoint
 - `MAX_TRANSCRIPT_CHARS_FOR_AI` → max chars sent to AI
-- `OLLAMA_CHUNK_SIZE` → chunk size for long transcripts
-- `OLLAMA_MAX_CHUNKS` → max number of chunks
+- `AI_CHUNK_SIZE` → chunk size for long transcripts (alias: `OLLAMA_CHUNK_SIZE`)
+- `AI_MAX_CHUNKS` → max number of chunks; the remainder of the transcript is dropped and reported in the AI status (alias: `OLLAMA_MAX_CHUNKS`)
 
 ### 🤖 AI providers
 
@@ -217,8 +217,8 @@ This project is released under the **MIT License**. See [`LICENSE`](LICENSE).
 - `OLLAMA_MODEL` → modelo por defecto
 - `OLLAMA_CHAT_URL` → endpoint de chat de Ollama
 - `MAX_TRANSCRIPT_CHARS_FOR_AI` → máximo de caracteres enviados a la IA
-- `OLLAMA_CHUNK_SIZE` → tamaño por bloque para transcripts largos
-- `OLLAMA_MAX_CHUNKS` → cantidad máxima de bloques
+- `AI_CHUNK_SIZE` → tamaño por bloque para transcripts largos (alias: `OLLAMA_CHUNK_SIZE`)
+- `AI_MAX_CHUNKS` → cantidad máxima de bloques; si el transcript no entra, el resto se descarta y se avisa en el estado de la IA (alias: `OLLAMA_MAX_CHUNKS`)
 
 ### 🤖 Proveedores de IA
 
@@ -365,8 +365,8 @@ Este proyecto se publica bajo la **Licencia MIT**. Revisa [`LICENSE`](LICENSE).
 - `OLLAMA_MODEL` → modelo padrão
 - `OLLAMA_CHAT_URL` → endpoint de chat do Ollama
 - `MAX_TRANSCRIPT_CHARS_FOR_AI` → máximo de caracteres enviados para a IA
-- `OLLAMA_CHUNK_SIZE` → tamanho por bloco para transcrições longas
-- `OLLAMA_MAX_CHUNKS` → número máximo de blocos
+- `AI_CHUNK_SIZE` → tamanho por bloco para transcrições longas (alias: `OLLAMA_CHUNK_SIZE`)
+- `AI_MAX_CHUNKS` → número máximo de blocos; o restante da transcrição é descartado e avisado no estado da IA (alias: `OLLAMA_MAX_CHUNKS`)
 
 ### 🤖 Provedores de IA
 

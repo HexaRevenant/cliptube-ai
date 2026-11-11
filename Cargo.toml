@@ -11,7 +11,7 @@ winresource = "0.1.31"
 arboard = "3.6.1"
 chrono = "0.4"
 dirs = "6"
-eframe = { version = "0.35.0", default-features = true }
+eframe = { version = "0.35.0", default-features = true, features = ["persistence"] }
 getrandom = "0.3"
 html-escape = "0.2.15"
 rusqlite = { version = "0.40", features = ["bundled"] }

@@ -305,6 +305,11 @@ impl YoutubeNativeApp {
         install_multilingual_fonts(&cc.egui_ctx);
         let (tx, rx) = unbounded_channel();
         let persisted = cc.storage.and_then(load_persisted_settings);
+        info!(
+            "settings storage: available={} persisted={}",
+            cc.storage.is_some(),
+            persisted.is_some()
+        );
         let ai_settings =
             resolve_ai_settings(persisted.as_ref(), &AiEnvDefaults::from_process_env());
         let summary_service = Arc::new(SummaryService::from_env_for(ai_settings.provider));

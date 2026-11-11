@@ -110,3 +110,11 @@ Respuestas del humano que fijan el alcance:
 - Hallazgos totales de la cadena: 3 reales corregidos (SOCKS5/HTTPS, autosave congelando el entorno, historial pisando el modelo), 1 falso (BLOCKER de `Duration`), 12 advisories informativos.
 - Checks finales: `fmt --check` ok, `clippy -D warnings` ok, `cargo test --all-targets --all-features` 84 passed / 0 failed, `cargo build --release` ok. Punta de rama: `68b90ba`.
 - Pendiente y no verificado: comportamiento contra el gateway real de OpenCode Go (sin key ni red en este entorno).
+
+**L12** Disposición del humano sobre el review de este candidato:
+- Tras dos pasadas que terminaron en `escalated` + `native_stop_required` (`review-b2d60899859e160a`, `review-efffcac160d1d601`), el humano eligió **dejar el candidato sin revisar y desactivar el switch de review para este clon**.
+- No se inicia ninguna transacción nueva sobre este árbol. Las lineages escaladas quedan como informativas; no hay autoridad creada ni pendiente de quemar.
+- El `disable` no se pudo ejecutar desde esta sesión: el binario `gentle-ai` no está instalado ni en PATH (`~/.local/bin`, `~/.cargo/bin`, `~/.gentle-shell`, `/usr/local/bin`, `/opt`). Queda a cargo del humano: `gentle-ai review mode disable --scope clone`.
+- Mientras el switch siga en `on`, el harness seguirá recordando candidatos sin revisar; esa disposición humana es la respuesta y no se reabre el review.
+- Evidencia del tramo sin review: verificación independiente (2 pasadas), 94 tests verdes, `clippy -D warnings` y `fmt --check` limpios, `cargo build --release` ok, binario instalado y probado contra el gateway (descubrimiento de 30 modelos).
+- Hallazgos informativos que quedaron sin corregir por falta de texto del proveedor: `R2-001` (`src/ai.rs:843-848`, `README.md:71-72`, `odd/tasks/opencode-provider.md:105-112`), `R2-002` (escalado por causalidad desconocida), `R4-001` (`src/ai.rs:1016-1023`, `src/ai.rs:445`).

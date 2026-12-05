@@ -37,6 +37,9 @@ Thumbs.db
 .playwright-mcp/
 openspec/
 
+# ODD feature docs (local-only)
+odd/
+
 /cliptube-landing*.png
 
 .codex-run
